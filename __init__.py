@@ -2,7 +2,7 @@ bl_info = {
     "name": "Tweenkis",
     "description": "Professional animation tools for Blender - Swiss Army Knife for animators",
     "author": "Tweenkis Development Team",
-    "version": (1, 1, 0),
+    "version": (1, 4, 0),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar (N) > Tweenkis",
     "warning": "",
@@ -12,7 +12,7 @@ bl_info = {
 }
 
 import bpy
-from . import ui, ops_tween, ops_smart_offset, ops_curve_tools, utils_math
+from . import ui, ops_tween, ops_smart_offset, ops_curve_tools, ops_smart_trail, ops_ghost, utils_math
 
 # Blender version compatibility check
 def check_blender_version():
@@ -40,6 +40,8 @@ def register():
         ops_tween.register()
         ops_smart_offset.register()
         ops_curve_tools.register()
+        ops_smart_trail.register()
+        ops_ghost.register()
         
         # Register UI
         ui.register()
@@ -108,6 +110,8 @@ def unregister():
         ui.unregister()
         
         # Unregister operators
+        ops_ghost.unregister()
+        ops_smart_trail.unregister()
         ops_curve_tools.unregister()
         ops_smart_offset.unregister()
         ops_tween.unregister()
@@ -119,6 +123,24 @@ def unregister():
         del bpy.types.Scene.tweenkis_offset_range
         del bpy.types.Scene.tweenkis_smooth_factor
         del bpy.types.Scene.tweenkis_noise_strength
+        
+        # Remove Smart Trail properties if they exist
+        if hasattr(bpy.types.Scene, 'tweenkis_smart_trail_active'):
+            del bpy.types.Scene.tweenkis_smart_trail_active
+        if hasattr(bpy.types.Scene, 'tweenkis_trail_range'):
+            del bpy.types.Scene.tweenkis_trail_range
+        if hasattr(bpy.types.Scene, 'tweenkis_trail_style'):
+            del bpy.types.Scene.tweenkis_trail_style
+        
+        # Remove Ghost properties if they exist
+        if hasattr(bpy.types.Scene, 'tweenkis_ghost_mode'):
+            del bpy.types.Scene.tweenkis_ghost_mode
+        if hasattr(bpy.types.Scene, 'tweenkis_ghost_steps'):
+            del bpy.types.Scene.tweenkis_ghost_steps
+        if hasattr(bpy.types.Scene, 'tweenkis_ghost_step_size'):
+            del bpy.types.Scene.tweenkis_ghost_step_size
+        if hasattr(bpy.types.Scene, 'tweenkis_ghost_update_on_release'):
+            del bpy.types.Scene.tweenkis_ghost_update_on_release
         
     except Exception as e:
         print(f"Tweenkis Unregistration Error: {e}")

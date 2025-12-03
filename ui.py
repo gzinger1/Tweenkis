@@ -101,6 +101,56 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         blend_right.direction = 'RIGHT'
         blend_right.factor = 0.5
         
+        # Advanced curve tools
+        row = layout.row(align=True)
+        row.operator("tweenkis.ease_in_out", text="Ease", icon='SMOOTHCURVE')
+        row.operator("tweenkis.scale_keys", text="Scale", icon='FULLSCREEN_ENTER')
+        
+        # Time offset tool
+        row = layout.row()
+        row.operator("tweenkis.time_offset", text="Time Offset", icon='TIME')
+        
+        # Smart Trail section
+        layout.separator()
+        layout.label(text="Visualization", icon='ANIM_DATA')
+        
+        # Smart Trail toggle and controls
+        row = layout.row(align=True)
+        trail_icon = 'HIDE_OFF' if scene.tweenkis_smart_trail_active else 'HIDE_ON'
+        row.operator("tweenkis.smart_trail", text="Smart Trail", icon=trail_icon)
+        row.operator("tweenkis.clear_all_trails", text="", icon='X')
+        
+        # Trail settings when active
+        if scene.tweenkis_smart_trail_active:
+            box = layout.box()
+            col = box.column(align=True)
+            col.prop(scene, "tweenkis_trail_range", text="Range")
+            col.prop(scene, "tweenkis_trail_style", text="Style")
+        
+        # Ghost section
+        layout.separator()
+        layout.label(text="Onion Skin", icon='GHOST_ENABLED')
+        
+        # Ghost mode and controls
+        row = layout.row(align=True)
+        row.operator("tweenkis.create_ghosts", text="Create Ghosts", icon='GHOST_ENABLED')
+        row.operator("tweenkis.clear_ghosts", text="", icon='X')
+        
+        # Ghost settings
+        box = layout.box()
+        col = box.column(align=True)
+        col.prop(scene, "tweenkis_ghost_mode", text="Mode")
+        
+        row = col.row(align=True)
+        row.prop(scene, "tweenkis_ghost_steps", text="Steps")
+        row.prop(scene, "tweenkis_ghost_step_size", text="Size")
+        
+        col.prop(scene, "tweenkis_ghost_update_on_release", text="Update on Release")
+        
+        # Update button when in release mode
+        if scene.tweenkis_ghost_update_on_release:
+            col.operator("tweenkis.update_ghosts", text="Update Ghosts", icon='FILE_REFRESH')
+        
         # Curve tool properties (show when non-default values)
         if (hasattr(scene, 'tweenkis_smooth_factor') and hasattr(scene, 'tweenkis_noise_strength') and 
             (scene.tweenkis_smooth_factor != 0.5 or scene.tweenkis_noise_strength != 0.1)):
