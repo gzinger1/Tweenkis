@@ -4,7 +4,7 @@
 ![Blender](https://img.shields.io/badge/Blender-4.0%2B%20%7C%205.0%2B-blue.svg)
 ![Version](https://img.shields.io/badge/Version-1.5.0-brightgreen.svg)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
-![Status](https://img.shields.io/badge/Status-Production_Ready-brightgreen.svg)
+![Status](https://img.shields.io/badge/Status-Alpha-orange.svg)
 
 Professional animation tools designed for Maya users migrating to Blender. Built by animators, for animators.
 
