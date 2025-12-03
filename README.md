@@ -8,16 +8,17 @@
 
 ## 🚀 Overview
 
-Tweenkis is designed for **professional animators** migrating from Maya who need tools like "Animbot" or "TweenMachine" in Blender. It provides unclamped tweening with full overshoot and anticipation support - something standard Blender tools cannot do. **Now compatible with both Blender 4.x and 5.0!**
+Tweenkis is designed for **professional animators** migrating from Maya who need tools like "Animbot" or "TweenMachine" in Blender.
 
 ### ✨ Key Features
 
 - **🎯 Unclamped Tweening**: Support for overshoot (>100%) and anticipation (<0%) values
-- **⚡ Smart Offset**: AnimAide-style pose propagation with smooth falloff
+- **⚡ Smart Offset**: Intelligent pose propagation with smooth falloff
 - **💪 Push/Pull**: Exaggerate or flatten poses relative to surrounding keyframes
 - **🎛️ Professional UI**: Clean N-Panel interface with quick preset buttons
 - **🛡️ Bulletproof**: Comprehensive error handling - never crashes Blender
 - **🔄 Modern**: Built for Blender 4.x+ with forward compatibility for 5.0+
+- **🎨 Curve Tools**: Smooth, noise, and blend operations for fine animation control
 
 ## 📥 Installation
 
@@ -54,6 +55,9 @@ Tweenkis is designed for **professional animators** migrating from Maya who need
 | **BREAKDOWN** | Apply the tween | - |
 | **Push/Pull** | Pose exaggeration | 0.1x to 2.0x |
 | **Smart Offset** | Pose propagation mode | ±1 to 50 frames |
+| **Smooth** | Average neighboring keyframes | 0.0 to 1.0 factor |
+| **Noise/Wave** | Add variations to curves | 0.0 to 2.0 strength |
+| **Blend Neighbor** | Blend toward adjacent poses | Left/Right direction |
 
 ### 🎨 Animation Techniques
 
@@ -74,6 +78,12 @@ Tweenkis is designed for **professional animators** migrating from Maya who need
 3. Adjust your pose as desired
 4. Click "Apply Offset" again to propagate changes to nearby frames
 5. The change ripples out with smooth cosine falloff
+
+#### Curve Tools Workflow
+- **Smooth**: Select bones and click "Smooth" to average keyframe values with neighbors
+- **Noise**: Add controlled randomness or wave patterns to break up mechanical motion
+- **Blend Neighbor**: Gradually blend current pose toward left or right keyframes
+- **Fine Control**: Adjust Smooth and Noise factors in the properties panel
 
 ## ⚙️ Technical Features
 
@@ -104,7 +114,7 @@ Coming from Maya? Here's the translation:
 | **TweenMachine** | Overshoot slider + BREAKDOWN |
 | **AnimBot Tween** | Quick preset buttons |
 | **Push/Pull** | Push/Pull slider |
-| **AnimAide Offset** | Smart Offset mode |
+| **Pose Offset** | Smart Offset mode |
 | **Overshoot Keys** | Any value >100% |
 
 ## 🤝 Contributing

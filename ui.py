@@ -83,6 +83,32 @@ class Tweenkis_PT_Main(bpy.types.Panel):
             sub.prop(scene, "tweenkis_offset_range", text="Range")
             sub.operator("tweenkis.smart_offset", text="Apply Offset", icon='TRACKING')
         
+        # Additional Tools section
+        layout.separator()
+        layout.label(text="Curve Tools", icon='CURVE_BEZCURVE')
+        
+        # Smooth and Noise tools
+        row = layout.row(align=True)
+        row.operator("tweenkis.smooth", text="Smooth", icon='SMOOTHCURVE')
+        row.operator("tweenkis.wave_noise", text="Noise", icon='FORCE_TURBULENCE')
+        
+        # Blend to Neighbor
+        row = layout.row(align=True)
+        blend_left = row.operator("tweenkis.blend_neighbor", text="← Blend")
+        blend_left.direction = 'LEFT'
+        blend_left.factor = 0.5
+        blend_right = row.operator("tweenkis.blend_neighbor", text="Blend →")
+        blend_right.direction = 'RIGHT'
+        blend_right.factor = 0.5
+        
+        # Curve tool properties (show when non-default values)
+        if (hasattr(scene, 'tweenkis_smooth_factor') and hasattr(scene, 'tweenkis_noise_strength') and 
+            (scene.tweenkis_smooth_factor != 0.5 or scene.tweenkis_noise_strength != 0.1)):
+            box = layout.box()
+            col = box.column(align=True)
+            col.prop(scene, "tweenkis_smooth_factor", text="Smooth", slider=True)
+            col.prop(scene, "tweenkis_noise_strength", text="Noise", slider=True)
+        
         # Status info
         if not context.selected_pose_bones:
             layout.separator()

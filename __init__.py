@@ -12,7 +12,7 @@ bl_info = {
 }
 
 import bpy
-from . import ui, ops_tween, ops_smart_offset, utils_math
+from . import ui, ops_tween, ops_smart_offset, ops_curve_tools, utils_math
 
 # Blender version compatibility check
 def check_blender_version():
@@ -39,6 +39,7 @@ def register():
         # Register operators
         ops_tween.register()
         ops_smart_offset.register()
+        ops_curve_tools.register()
         
         # Register UI
         ui.register()
@@ -79,6 +80,23 @@ def register():
             max=50
         )
         
+        # Additional tool properties
+        bpy.types.Scene.tweenkis_smooth_factor = bpy.props.FloatProperty(
+            name="Smooth Factor",
+            description="Smoothing strength",
+            default=0.5,
+            min=0.0,
+            max=1.0
+        )
+        
+        bpy.types.Scene.tweenkis_noise_strength = bpy.props.FloatProperty(
+            name="Noise Strength",
+            description="Noise intensity",
+            default=0.1,
+            min=0.0,
+            max=2.0
+        )
+        
     except Exception as e:
         print(f"Tweenkis Registration Error: {e}")
 
@@ -90,6 +108,7 @@ def unregister():
         ui.unregister()
         
         # Unregister operators
+        ops_curve_tools.unregister()
         ops_smart_offset.unregister()
         ops_tween.unregister()
         
@@ -98,6 +117,8 @@ def unregister():
         del bpy.types.Scene.tweenkis_push_pull
         del bpy.types.Scene.tweenkis_smart_offset_active
         del bpy.types.Scene.tweenkis_offset_range
+        del bpy.types.Scene.tweenkis_smooth_factor
+        del bpy.types.Scene.tweenkis_noise_strength
         
     except Exception as e:
         print(f"Tweenkis Unregistration Error: {e}")
