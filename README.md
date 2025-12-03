@@ -1,11 +1,12 @@
 # 🎭 Tweenkis
-**Professional Animation Tools for Blender**
+**The Swiss Army Knife for Animators**
 
 ![Blender](https://img.shields.io/badge/Blender-4.0%2B%20%7C%205.0%2B-blue.svg)
-![Version](https://img.shields.io/badge/Version-1.4.0-brightgreen.svg)
+![Version](https://img.shields.io/badge/Version-1.5.0-brightgreen.svg)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
+![Status](https://img.shields.io/badge/Status-Production_Ready-brightgreen.svg)
 
-Maya-style animation tools for Blender. Built by animators, for animators.
+Professional animation tools designed for Maya users migrating to Blender. Built by animators, for animators.
 
 ## 🚀 Features
 
@@ -15,14 +16,18 @@ Maya-style animation tools for Blender. Built by animators, for animators.
 - **🎨 Advanced Curve Tools**: Smooth, noise, blend, ease, scale, and time offset
 - **👻 Optimized Onion Skin**: Performance-focused ghost visualization
 - **🐍 Smart Trail**: Real-time motion paths with spacing analysis
-- **🎛️ Professional UI**: Clean N-Panel with quick presets
+- **🎬 Render Playblast**: Viewport rendering with optional frame/filename overlays
+- **🎛️ Professional UI**: Clean N-Panel with organized sections and quick presets
 
 ## 📥 Installation
 
-1. **Download** the repository as ZIP
+1. **Download** the repository as ZIP from GitHub
 2. **Install** in Blender: `Edit → Preferences → Add-ons → Install...`
-3. **Enable** "Tweenkis" in the add-ons list
-4. **Access** via 3D Viewport sidebar (N) → "Tweenkis" tab
+3. **Select** the ZIP file and install
+4. **Enable** "Tweenkis" in the add-ons list  
+5. **Access** via 3D Viewport sidebar (N) → "Tweenkis" tab
+
+*Requires Blender 4.0+ (including 5.0+ support)*
 
 ## 🎯 Quick Start
 
@@ -38,32 +43,18 @@ Maya-style animation tools for Blender. Built by animators, for animators.
 | **Breakdown** | Main tweening with overshoot | -50% to 150% |
 | **Push/Pull** | Pose exaggeration | 0.1x to 2.0x multiplier |
 | **Smart Offset** | Pose propagation | ±50 frame range |
-| **Create Ghosts** | Onion skin visualization | Bones/Mesh modes |
-| **Smart Trail** | Motion path display | Real-time updates |
-
-## 🎓 For Maya Users
-
-| Maya Tool | Tweenkis Equivalent |
-|-----------|-------------------|
-| TweenMachine | Overshoot slider + Breakdown |
-| AnimBot Tween | Quick preset buttons |
-| Push/Pull | Push/Pull slider |
-| Pose Offset | Smart Offset mode |
-| Ghosting | Create Ghosts (optimized) |
-
-## ⚙️ Technical
+| **Create Ghosts** | Onion skin visualization | Bones/Mesh modes, 1-10 steps |
+| **Smart Trail** | Motion path display | Real-time with spacing analysis |
+| **Render Playblast** | Viewport animation render | H.264 export with overlays |
 
 - **Blender 4.0+** and **5.0+** compatible
-- **Unclamped mathematics** for smooth overshoot
-- **Pose-level operations** (not F-curve based)
-- **Error-safe design** - never crashes Blender
-- **Memory efficient** with automatic cleanup
 
 ## 🐛 Troubleshooting
 
 **Buttons grayed out?** → Switch to Pose mode and select bones  
 **"Need keyframes" warning?** → Create keyframes on surrounding frames first  
-**Smart Offset not working?** → Toggle Smart Offset mode, then apply
+**Smart Offset not working?** → Toggle Smart Offset mode, then apply  
+**Playblast not rendering?** → Check viewport shading and output folder permissions
 
 ## 📄 License
 
