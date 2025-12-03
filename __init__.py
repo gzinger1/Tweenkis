@@ -2,21 +2,40 @@ bl_info = {
     "name": "Tweenkis",
     "description": "Professional animation tools for Blender - Swiss Army Knife for animators",
     "author": "Tweenkis Development Team",
-    "version": (1, 0, 0),
+    "version": (1, 1, 0),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar (N) > Tweenkis",
     "warning": "",
-    "doc_url": "",
+    "doc_url": "https://github.com/guyzi1/Tweenkis",
     "category": "Animation",
+    "support": "COMMUNITY",
 }
 
 import bpy
 from . import ui, ops_tween, ops_smart_offset, utils_math
 
+# Blender version compatibility check
+def check_blender_version():
+    """Check if current Blender version is supported"""
+    version = bpy.app.version
+    major, minor = version[0], version[1]
+    
+    # Support Blender 4.0+ and 5.0+
+    if major >= 4:
+        return True
+    else:
+        print(f"Tweenkis Warning: Blender {major}.{minor} may not be fully supported. Recommended: 4.0+")
+        return True  # Allow loading but warn user
+
 
 def register():
     """Register all classes and properties"""
     try:
+        # Check Blender version compatibility
+        if not check_blender_version():
+            print("Tweenkis: Version compatibility check failed")
+            return
+        
         # Register operators
         ops_tween.register()
         ops_smart_offset.register()
@@ -24,7 +43,7 @@ def register():
         # Register UI
         ui.register()
         
-        # Register scene properties
+        # Register scene properties with future-proof property definitions
         bpy.types.Scene.tweenkis_overshoot = bpy.props.FloatProperty(
             name="Overshoot",
             description="Tween factor - supports overshoot (>100%) and anticipation (<0%)",

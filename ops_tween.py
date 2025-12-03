@@ -1,11 +1,22 @@
 """
 Tweenkis Tween Operations - Core unclamped tweening and push/pull functionality
+Compatible with Blender 4.0+ and 5.0+
 """
 
 import bpy
 import bmesh
 from mathutils import Vector, Quaternion
 from . import utils_math
+
+# Blender 5.0 compatibility for frame operations
+def set_frame_safe(scene, frame):
+    """Safely set frame with compatibility for different Blender versions"""
+    try:
+        scene.frame_set(frame)
+    except:
+        # Fallback for potential API changes
+        scene.frame_current = frame
+        scene.update()
 
 
 def get_pose_data(armature_obj, bone_names, frame):
@@ -14,8 +25,8 @@ def get_pose_data(armature_obj, bone_names, frame):
         # Store current frame
         original_frame = bpy.context.scene.frame_current
         
-        # Set frame and update scene
-        bpy.context.scene.frame_set(frame)
+        # Set frame and update scene with compatibility wrapper
+        set_frame_safe(bpy.context.scene, frame)
         
         pose_data = {}
         for bone_name in bone_names:
@@ -29,7 +40,7 @@ def get_pose_data(armature_obj, bone_names, frame):
                 }
         
         # Restore original frame
-        bpy.context.scene.frame_set(original_frame)
+        set_frame_safe(bpy.context.scene, original_frame)
         return pose_data
         
     except Exception as e:

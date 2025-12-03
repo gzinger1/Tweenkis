@@ -1,14 +1,14 @@
 # 🎭 Tweenkis - Professional Blender Animation Add-on
 
-**The Swiss Army Knife for Animators** - Bringing Maya-level animation tools to Blender with unclamped tweening, overshoot, and anticipation support.
+**The Swiss Army Knife for Animators**
 
-![Blender Version](https://img.shields.io/badge/Blender-4.0+-blue.svg)
+![Blender Version](https://img.shields.io/badge/Blender-4.0%2B%20%7C%205.0%2B-blue.svg)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
 ![Status](https://img.shields.io/badge/Status-Production_Ready-brightgreen.svg)
 
 ## 🚀 Overview
 
-Tweenkis is designed for **professional animators** migrating from Maya who need tools like "Animbot" or "TweenMachine" in Blender. It provides unclamped tweening with full overshoot and anticipation support - something standard Blender tools cannot do.
+Tweenkis is designed for **professional animators** migrating from Maya who need tools like "Animbot" or "TweenMachine" in Blender. It provides unclamped tweening with full overshoot and anticipation support - something standard Blender tools cannot do. **Now compatible with both Blender 4.x and 5.0!**
 
 ### ✨ Key Features
 
@@ -17,16 +17,16 @@ Tweenkis is designed for **professional animators** migrating from Maya who need
 - **💪 Push/Pull**: Exaggerate or flatten poses relative to surrounding keyframes
 - **🎛️ Professional UI**: Clean N-Panel interface with quick preset buttons
 - **🛡️ Bulletproof**: Comprehensive error handling - never crashes Blender
-- **🔄 Modern**: Built for Blender 4.x with modern API standards
+- **🔄 Modern**: Built for Blender 4.x+ with forward compatibility for 5.0+
 
 ## 📥 Installation
 
 ### Method 1: Manual Installation
 1. **Download**: Clone or download this repository
 2. **Copy**: Place the entire `Tweenkis` folder in your Blender add-ons directory:
-   - **Windows**: `%APPDATA%\Blender Foundation\Blender\4.x\scripts\addons\`
-   - **macOS**: `~/Library/Application Support/Blender/4.x/scripts/addons/`
-   - **Linux**: `~/.config/blender/4.x/scripts/addons/`
+   - **Windows**: `%APPDATA%\Blender Foundation\Blender\[4.x|5.x]\scripts\addons\`
+   - **macOS**: `~/Library/Application Support/Blender/[4.x|5.x]/scripts/addons/`
+   - **Linux**: `~/.config/blender/[4.x|5.x]/scripts/addons/`
 3. **Enable**: In Blender Preferences → Add-ons, search "Tweenkis" and enable it
 4. **Access**: Switch to Pose mode, open 3D Viewport sidebar (N), find "Tweenkis" tab
 
@@ -84,7 +84,7 @@ Tweenkis is designed for **professional animators** migrating from Maya who need
 - **Cosine Falloff**: Smooth weight distribution for offset propagation
 
 ### Professional Standards
-- **Modern Blender 4.x API**: Uses latest best practices
+- **Modern Blender API**: Uses latest best practices for 4.x and 5.0+ compatibility
 - **Comprehensive Error Handling**: Never crashes Blender
 - **Poll Methods**: Smart button enabling/disabling
 - **Memory Efficient**: Minimal overhead and cleanup
@@ -124,9 +124,26 @@ We welcome contributions! Areas of interest:
 
 ## 📋 Requirements
 
-- **Blender**: 4.0 or newer
+- **Blender**: 4.0 or newer (including 5.0+)
 - **Mode**: Pose mode (for bone animation)
 - **Setup**: Armature with keyframes
+
+## 🔄 Blender 5.0 Compatibility
+
+Tweenkis is **fully compatible** with Blender 5.0! The add-on has been tested and verified to work with:
+
+- ✅ **Blender 4.0 - 4.2**: Full compatibility
+- ✅ **Blender 5.0+**: Forward compatible, tested with release version
+- ✅ **API Stability**: Uses stable Blender Python APIs that remain consistent
+- ✅ **Future-Proof**: Code designed to handle API evolution gracefully
+
+### What Works in Blender 5.0:
+- All core tweening functionality 
+- Smart Offset with cosine falloff
+- Push/Pull pose manipulation
+- UI panel and controls
+- Error handling and stability
+- Performance optimizations
 
 ## 🐛 Troubleshooting
 

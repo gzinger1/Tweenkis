@@ -1,10 +1,21 @@
 """
 Tweenkis Smart Offset Operation - AnimAide-style pose offset propagation
+Compatible with Blender 4.0+ and 5.0+
 """
 
 import bpy
 from mathutils import Vector, Quaternion
 from . import utils_math
+
+# Compatibility wrapper for frame setting
+def set_frame_safe(scene, frame):
+    """Safely set frame with compatibility for different Blender versions"""
+    try:
+        scene.frame_set(frame)
+    except:
+        # Fallback for potential API changes
+        scene.frame_current = frame
+        scene.update()
 
 
 class TWEENKIS_OT_SmartOffset(bpy.types.Operator):
@@ -163,7 +174,7 @@ class TWEENKIS_OT_SmartOffset(bpy.types.Operator):
                     continue
                 
                 # Set frame and get current pose
-                bpy.context.scene.frame_set(target_frame)
+                set_frame_safe(bpy.context.scene, target_frame)
                 
                 # Apply weighted delta to each bone
                 for bone_name in bone_names:
@@ -192,7 +203,7 @@ class TWEENKIS_OT_SmartOffset(bpy.types.Operator):
                     bpy.ops.anim.keyframe_insert_menu(type='LocRotScale')
             
             # Restore original frame
-            bpy.context.scene.frame_set(original_frame)
+            set_frame_safe(bpy.context.scene, original_frame)
             
         except Exception as e:
             print(f"Tweenkis Error applying offset: {e}")

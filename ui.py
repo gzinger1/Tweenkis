@@ -1,9 +1,19 @@
 """
 Tweenkis UI Panel - Professional Animation Tools
 Location: 3D Viewport > Sidebar (N) > Tweenkis Tab
+Compatible with Blender 4.0+ and 5.0+
 """
 
 import bpy
+
+# Compatibility check for UI features
+def has_grid_flow():
+    """Check if grid_flow is available (should be in all modern Blender versions)"""
+    try:
+        # Test if grid_flow method exists
+        return hasattr(bpy.types.UILayout, 'grid_flow')
+    except:
+        return False
 
 
 class Tweenkis_PT_Main(bpy.types.Panel):
@@ -30,7 +40,11 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         row.prop(scene, "tweenkis_overshoot", text="Overshoot")
         
         # Quick buttons grid (Row 2)
-        flow = layout.grid_flow(row_major=True, columns=5, even_columns=True, align=True)
+        # Use grid_flow if available (modern Blender), fallback to row layout
+        if has_grid_flow():
+            flow = layout.grid_flow(row_major=True, columns=5, even_columns=True, align=True)
+        else:
+            flow = layout.row(align=True)
         
         # Quick percentage buttons
         quick_ops = [
