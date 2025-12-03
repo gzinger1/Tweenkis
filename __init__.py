@@ -1,0 +1,88 @@
+bl_info = {
+    "name": "Tweenkis",
+    "description": "Professional animation tools for Blender - Swiss Army Knife for animators",
+    "author": "Tweenkis Development Team",
+    "version": (1, 0, 0),
+    "blender": (4, 0, 0),
+    "location": "3D Viewport > Sidebar (N) > Tweenkis",
+    "warning": "",
+    "doc_url": "",
+    "category": "Animation",
+}
+
+import bpy
+from . import ui, ops_tween, ops_smart_offset, utils_math
+
+
+def register():
+    """Register all classes and properties"""
+    try:
+        # Register operators
+        ops_tween.register()
+        ops_smart_offset.register()
+        
+        # Register UI
+        ui.register()
+        
+        # Register scene properties
+        bpy.types.Scene.tweenkis_overshoot = bpy.props.FloatProperty(
+            name="Overshoot",
+            description="Tween factor - supports overshoot (>100%) and anticipation (<0%)",
+            default=50.0,
+            min=-200.0,
+            max=200.0,
+            soft_min=-50.0,
+            soft_max=150.0,
+            subtype='PERCENTAGE'
+        )
+        
+        bpy.types.Scene.tweenkis_push_pull = bpy.props.FloatProperty(
+            name="Push/Pull",
+            description="Push (>1.0) exaggerates pose, Pull (<1.0) flattens pose",
+            default=1.0,
+            min=0.0,
+            max=3.0,
+            soft_min=0.1,
+            soft_max=2.0
+        )
+        
+        bpy.types.Scene.tweenkis_smart_offset_active = bpy.props.BoolProperty(
+            name="Smart Offset Mode",
+            description="Enable smart offset mode for pose propagation",
+            default=False
+        )
+        
+        bpy.types.Scene.tweenkis_offset_range = bpy.props.IntProperty(
+            name="Offset Range",
+            description="Frame range for smart offset propagation",
+            default=10,
+            min=1,
+            max=50
+        )
+        
+    except Exception as e:
+        print(f"Tweenkis Registration Error: {e}")
+
+
+def unregister():
+    """Unregister all classes and properties"""
+    try:
+        # Unregister UI
+        ui.unregister()
+        
+        # Unregister operators
+        ops_smart_offset.unregister()
+        ops_tween.unregister()
+        
+        # Remove scene properties
+        del bpy.types.Scene.tweenkis_overshoot
+        del bpy.types.Scene.tweenkis_push_pull
+        del bpy.types.Scene.tweenkis_smart_offset_active
+        del bpy.types.Scene.tweenkis_offset_range
+        
+    except Exception as e:
+        print(f"Tweenkis Unregistration Error: {e}")
+
+
+if __name__ == "__main__":
+    register()
