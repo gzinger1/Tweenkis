@@ -2,7 +2,7 @@ bl_info = {
     "name": "Tweenkis",
     "description": "Professional animation tools for Blender - Swiss Army Knife for animators",
     "author": "Tweenkis Development Team",
-    "version": (1, 4, 0),
+    "version": (1, 5, 0),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar (N) > Tweenkis",
     "warning": "",
@@ -12,7 +12,7 @@ bl_info = {
 }
 
 import bpy
-from . import ui, ops_tween, ops_smart_offset, ops_curve_tools, ops_smart_trail, ops_ghost, utils_math
+from . import ui, ops_tween, ops_smart_offset, ops_curve_tools, ops_smart_trail, ops_ghost, ops_playblast, utils_math
 
 # Blender version compatibility check
 def check_blender_version():
@@ -42,6 +42,7 @@ def register():
         ops_curve_tools.register()
         ops_smart_trail.register()
         ops_ghost.register()
+        ops_playblast.register()
         
         # Register UI
         ui.register()
@@ -110,6 +111,7 @@ def unregister():
         ui.unregister()
         
         # Unregister operators
+        ops_playblast.unregister()
         ops_ghost.unregister()
         ops_smart_trail.unregister()
         ops_curve_tools.unregister()
@@ -141,6 +143,10 @@ def unregister():
             del bpy.types.Scene.tweenkis_ghost_step_size
         if hasattr(bpy.types.Scene, 'tweenkis_ghost_update_on_release'):
             del bpy.types.Scene.tweenkis_ghost_update_on_release
+        
+        # Remove Playblast properties if they exist
+        if hasattr(bpy.types.Scene, 'tweenkis_playblast_show_overlay'):
+            del bpy.types.Scene.tweenkis_playblast_show_overlay
         
     except Exception as e:
         print(f"Tweenkis Unregistration Error: {e}")

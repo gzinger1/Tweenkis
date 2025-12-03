@@ -151,6 +151,19 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         if scene.tweenkis_ghost_update_on_release:
             col.operator("tweenkis.update_ghosts", text="Update Ghosts", icon='FILE_REFRESH')
         
+        # Playblast section
+        layout.separator()
+        layout.label(text="Playblast", icon='RENDER_ANIMATION')
+        
+        # Playblast controls
+        box = layout.box()
+        col = box.column(align=True)
+        col.prop(scene, "tweenkis_playblast_show_overlay", text="Show Overlay")
+        
+        row = col.row(align=True)
+        row.operator("tweenkis.render_playblast", text="Render Playblast", icon='RENDER_ANIMATION')
+        row.operator("tweenkis.open_playblast_location", text="", icon='FILE_FOLDER')
+        
         # Curve tool properties (show when non-default values)
         if (hasattr(scene, 'tweenkis_smooth_factor') and hasattr(scene, 'tweenkis_noise_strength') and 
             (scene.tweenkis_smooth_factor != 0.5 or scene.tweenkis_noise_strength != 0.1)):
