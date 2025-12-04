@@ -1,121 +1,181 @@
-# TWEENKIS - DEVELOPER SPECIFICATIONS
+TWEENKIS - MASTER DEVELOPER SPECIFICATIONS
 
-## 1. FEATURE: THE UNCLAMPED TWEEN (CORE)
-The standard Blender `slerp` cannot handle overshoot. We must build our own.
+1. FEATURE: THE UNCLAMPED TWEEN (CORE)
 
-### A. Location/Scale Math
-* **Formula:** `Result = Start + (End - Start) * Factor`
-* **Note:** This works naturally for any Float Factor (negative or positive).
+Goal: A tweening operator that supports Overshoot (>100%) and Anticipation (<0%).
+Constraint: Standard slerp is clamped [0,1]. We must use custom math.
 
-### B. Rotation Math (The "Unclamped Slerp")
-Implement this exact algorithm in `utils_math.py`:
-1.  **Dot Product:** Get dot product of `q1` (start) and `q2` (end).
-2.  **Shortest Path:** If `dot < 0.0`, negate `q2` and `dot` (prevents flipping 180°).
-3.  **Safety:** If `dot > 0.9995`, use Linear Interpolation (Nlerp) to avoid divide-by-zero.
-4.  **The Magic Formula (Unclamped):**
-    ```python
-    theta = acos(dot)
-    sin_theta = sin(theta)
-    w1 = sin((1 - factor) * theta) / sin_theta
-    w2 = sin(factor * theta) / sin_theta
-    Result = (q1 * w1) + (q2 * w2)
-    ```
+Implementation Plan
 
-## 2. FEATURE: SMART OFFSET ("The AnimAide Feature")
-* **Goal:** Allow the user to "nudge" a pose and have that change ripple out to neighboring frames so it blends smoothly.
-* **Workflow:**
-    1.  User selects bones and clicks "Smart Offset".
-    2.  Calculates `Delta = CurrentPose - StoredOriginalPose`.
-    3.  Applies this Delta to frames `Current +/- Range` (default 10 frames).
-* **Falloff Math:**
-    * Use a **Cosine Falloff** for smoothness: `weight = (cos(distance_ratio * PI) + 1) / 2`.
-    * Frame 0 (Current) has weight 1.0. Frame 10 (Edge) has weight 0.0.
+File: ops_tween.py
 
-## 3. FEATURE: PUSH / PULL
-* **Goal:** Exaggerate pose (Push) or flatten pose (Pull).
-* **Formula:**
-    1.  `Center = (PrevKey + NextKey) / 2`
-    2.  `NewPose = Center + (CurrentPose - Center) * Factor`
-* **UI:** Slider where `>1.0` is Push, `<1.0` is Pull.
+Math Helper: Rely on utils_math.py for unclamped_slerp.
 
-## 4. UI LAYOUT (TWEENKIS PANEL)
-**Panel Class:** `Tweenkis_PT_Main`
-* **Row 1:** Overshoot Slider (Float, Soft Min/Max -50% to 150%).
-* **Row 2 (Grid):** Quick Buttons: `[-10]` `[25]` `[50]` `[75]` `[120]`
-* **Row 3:** Large "BREAKDOWN" button (Apply Tween).
-* **Section Separator**
-* **Row 4:** Label "Tools"
-* **Row 5:** "Push/Pull" Slider & Apply.
-* **Row 6:** "Smart Offset" Toggle.
+Logic:
 
-## 5. FILE STRUCTURE
-* `__init__.py` (Registration)
-* `ui.py` (Panel classes)
-* `ops_tween.py` (The main Tween and Push/Pull logic)
-* `ops_smart_offset.py` (The offset logic)
-* `utils_math.py` (The custom math formulas)
+Get Selected Bones.
 
-## 6. FEATURE: SMART TRAIL (THE "MAYA" VISUALIZER)
-**Goal:** A real-time motion path that shows clear "Spacing" (ticks/beads) and updates instantly.
+Find Previous and Next Keyframes.
 
-**Technical Approach (Geometry Nodes Wrapper):**
-1.  **The "Ghost" Object:** * Create a hidden collection `_Tweenkis_Helpers`.
-    * Spawn a Mesh Object ("Trail_Viz") containing a single vertex.
-    * Add a **Geometry Nodes Modifier** to this object.
+Interpolate Position/Scale using Linear Extrapolation.
 
-2.  **The Node Logic (Procedural Trail):**
-    * **Input:** Object Info Node (Target Object/Bone).
-    * **Simulation Zone (Blender 4.x):** * Store the position of the target every frame into a `Spline`.
-        * *Alternative (Simpler):* Sample the animation F-Curve directly using `Object Info` at different time offsets (Frame -1, Frame -2, etc.) to build a curve.
-    * **Visualization:** * **Instance on Points:** Instance a small "Cone" or "Sphere" on the curve points.
-        * **Spacing check:** The distance between points *naturally* visualizes spacing.
-        * **Color Coding:** Map point index to Color Ramp (fade out older frames).
+Interpolate Rotation using Custom Slerp.
 
-3.  **UI Controls:**
-    * **Toggle:** "Show Smart Trail" (Main Button).
-    * **Range:** "Past/Future" frames (e.g., Show -10 to +10 frames).
-    * **Style:** Toggle between "Line" (Path) and "Beads" (Spacing).
+Critical: Handle AXIS_ANGLE rotation mode by converting to Quaternion -> Slerp -> Axis Angle.
 
-    ## 7. FEATURE: OPTIMIZED ONION SKIN (SMART GHOSTS)
-**Goal:** Create static, transparent references of previous/future poses without crashing Blender.
+Insert Keyframe at current frame.
 
-### A. Performance Modes (Enum Property)
-Create a UI Enum in `scene.tweenkis_ghost_settings`:
-* `mode`: `['BONES', 'MESH']` (Default: `BONES`).
-* `steps`: Int (Default 3, Max 10).
-* `step_size`: Int (Default 1).
+2. FEATURE: SMART OFFSET (ANIM-AIDE STYLE)
 
-### B. "Bones Only" Logic (The Fast Lane)
-* **Target:** The active Armature Object.
-* **Mechanism:**
-    1.  Create a linked duplicate of the Armature.
-    2.  **Unlink Data:** Make `obj.data` a single-user copy so we don't mess up the original rig.
-    3.  **Bake Pose:**
-        * Switch to POSE mode.
-        * `bpy.ops.pose.select_all(action='SELECT')`
-        * `bpy.ops.pose.visual_transform_apply()` (Bakes constraints/IK into raw transforms).
-        * `bpy.ops.pose.constraints_clear()` (Removes IK so it doesn't snap back).
-    4.  **Freeze:** Remove any Actions/Animation Data (`obj.animation_data_clear()`).
-    5.  **Visuals:** Change the `pose.bone_groups` active color set to the Ghost Color (custom logic).
+Goal: Allow users to move a bone and blend that change into neighboring frames so the animation arc updates smoothly without snapping.
 
-### C. "Mesh Mode" Logic (The Heavy Lane)
-* **Target:** The selected Mesh Object.
-* **Safety Check:** If `len(mesh.vertices) > 25,000`, force Auto-Decimate.
-* **Mechanism:**
-    1.  Use `depsgraph.evaluated_get(object)` to get the deformed mesh at the target frame.
-    2.  Create a new Mesh from this data (`to_mesh()`).
-    3.  **Optimization:** Add a **Decimate Modifier**.
-        * If verts > 25k: Set Ratio = 0.1 (10%).
-        * If verts < 25k: Set Ratio = 0.5 (50%).
-        * Apply the modifier immediately.
-    4.  **Material Override:** Remove **ALL** material slots on the ghost. Add **ONE** slot with the `Tweenkis_Ghost_Mat`.
+Implementation Plan
 
-### D. The Material System (Alpha Fade)
-* **Shader:** Use `Principled BSDF`.
-* **Settings:** `blend_method = 'BLEND'` (Essential for Eevee/Viewport).
-* **Colors:**
-    * **Future:** Red (RGB 1.0, 0.2, 0.2).
-    * **Past:** Blue (RGB 0.2, 0.2, 1.0).
-* **Alpha Calculation:**
-    * `Opacity = 1.0 - (current_step_index / total_steps)`.
-    * Example: Step 1 is 80% opaque, Step 5 is 20% opaque.
+File: ops_smart_offset.py
+
+Logic:
+
+Store: When operator starts, store the original pose.
+
+Delta: Calculate Diff = CurrentPose - OriginalPose.
+
+Propagate: Iterate +/- 10 frames (user definable).
+
+Falloff: Apply Diff * Weight to neighboring keys.
+
+Weighting: Use a Cosine Falloff function: (cos(x * PI) + 1) / 2.
+
+3. FEATURE: PUSH / PULL
+
+Goal: Exaggerate a pose (Push) or flatten it (Pull) relative to neighbors.
+
+Implementation Plan
+
+File: ops_tween.py (or ops_curve_tools.py)
+
+Math:
+
+Calculate "Average Pose" between Prev and Next keys.
+
+Result = Average + (Current - Average) * Factor.
+
+Factor > 1.0 = Push. Factor < 1.0 = Pull.
+
+4. FEATURE: SMART TRAIL (VISUALIZER)
+
+Goal: A real-time, auto-updating motion path that visualizes Spacing (beads/ticks).
+
+Implementation Plan
+
+File: ops_smart_trail.py
+
+Technique: Geometry Nodes Wrapper.
+
+Setup:
+
+Create a "Helper Object" in a hidden collection.
+
+Constraint: COPY_TRANSFORMS to the active bone.
+
+Modifier: Geometry Nodes.
+
+GeoNodes Logic:
+
+Input: Object Info (Self).
+
+Sampling: Use Scene Time relative offsets to sample position at [Frame -5, -4... +5].
+
+Construction: Connect points to form a Curve (Curve to Mesh).
+
+Beads: Use Instance on Points on the curve vertices to show spacing.
+
+Color: Use Set Material to fade the trail over time.
+
+5. FEATURE: OPTIMIZED ONION SKIN (GHOSTS)
+
+Goal: Show previous/future poses. Must handle High-Poly meshes without lagging.
+
+Implementation Plan
+
+File: ops_ghost.py
+
+Architecture:
+
+Mode A: "Bones Only" (Default/Fast):
+
+Duplicate the Armature Object only.
+
+Apply the Pose using matrix math (not operators).
+
+Assign a colored Bone Group (Red/Blue).
+
+Mode B: "Mesh Mode" (High Quality):
+
+Duplicate the Mesh.
+
+Safety: If Verts > 25k, add a Decimate Modifier (Ratio 0.1) immediately.
+
+Material: Replace all slots with a single Transparent Material.
+
+Update Trigger:
+
+Do not update on frame_change.
+
+Update only when user runs "Update" or releases mouse (if technically feasible).
+
+6. FEATURE: PLAYBLAST PRO (METADATA)
+
+Goal: One-click viewport render with burned-in info.
+Constraint: NO EXTERNAL DEPENDENCIES (No FFmpeg CLI).
+
+Implementation Plan
+
+File: ops_playblast.py
+
+Method: Use Blender's native Metadata (Stamp) system.
+
+Workflow:
+
+Save State: Store current render settings (filepath, format, use_stamp).
+
+Configure Output:
+
+Format: FFMPEG (MP4 / H.264).
+
+Path: //playblasts/filename_date.mp4.
+
+Configure Overlay (The "Native" Way):
+
+scene.render.use_stamp = True
+
+scene.render.use_stamp_time = True
+
+scene.render.use_stamp_frame = True
+
+scene.render.use_stamp_camera = True
+
+scene.render.use_stamp_filename = True
+
+Note: Set font size scene.render.stamp_font_size to 14-16px for readability.
+
+Render: Call bpy.ops.render.opengl(animation=True).
+
+Cleanup: Restore original render settings in a finally block.
+
+Action: Open the folder containing the video.
+
+7. FEATURE: CURVE TOOLS
+
+Goal: Graph editor manipulators accessible from the 3D View.
+
+Implementation Plan
+
+File: ops_curve_tools.py
+
+Tools:
+
+Smooth: Average values of selected keys (Prev + Next) / 2.
+
+Noise: Add random.uniform() to key values (Micro-jitter).
+
+Time Offset: Shift keyframes +/- N frames.

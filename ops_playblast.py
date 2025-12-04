@@ -35,40 +35,39 @@ class TWEENKIS_OT_RenderPlayblast(bpy.types.Operator):
                 filename = os.path.splitext(os.path.basename(blend_filepath))[0] + "_playblast"
             
             output_path = os.path.join(output_dir, filename)
+            temp_output_path = output_path + "_temp"
             
             # Set render settings for playblast
             scene.render.image_settings.file_format = 'FFMPEG'
             scene.render.ffmpeg.format = 'MPEG4'
             scene.render.ffmpeg.codec = 'H264'
             scene.render.ffmpeg.constant_rate_factor = 'HIGH'
-            scene.render.filepath = output_path
+            scene.render.filepath = temp_output_path if scene.tweenkis_playblast_show_overlay else output_path
             scene.render.use_file_extension = True
             
-            # Set resolution from viewport if needed
-            for area in context.screen.areas:
-                if area.type == 'VIEW_3D':
-                    for region in area.regions:
-                        if region.type == 'WINDOW':
-                            # Use current viewport resolution
-                            break
-            
-            # Add text overlay if enabled
-            overlay_objects = []
-            if scene.tweenkis_playblast_show_overlay:
-                overlay_objects = self.create_overlay_objects(context, filename)
-            
             try:
-                # Render the animation
+                # Render the animation (no 3D overlay objects)
                 bpy.ops.render.opengl(animation=True, view_context=True)
                 
-                self.report({'INFO'}, f"Tweenkis: Playblast rendered to {output_path}")
+                # Add 2D text overlay if enabled
+                if scene.tweenkis_playblast_show_overlay:
+                    final_output = output_path + ".mp4"
+                    temp_video = temp_output_path + ".mp4"
+                    
+                    if self.add_2d_text_overlay(temp_video, final_output, filename, scene):
+                        # Clean up temp file
+                        if os.path.exists(temp_video):
+                            os.remove(temp_video)
+                        self.report({'INFO'}, f"Tweenkis: Playblast with overlay rendered to {final_output}")
+                    else:
+                        # Fallback: rename temp file if overlay failed
+                        if os.path.exists(temp_video):
+                            os.rename(temp_video, final_output)
+                        self.report({'WARNING'}, f"Tweenkis: Overlay failed, saved without overlay to {final_output}")
+                else:
+                    self.report({'INFO'}, f"Tweenkis: Playblast rendered to {output_path}.mp4")
                 
             finally:
-                # Clean up overlay objects
-                for obj in overlay_objects:
-                    if obj and obj.name in bpy.data.objects:
-                        bpy.data.objects.remove(obj, do_unlink=True)
-                
                 # Restore original settings
                 scene.render.image_settings.file_format = original_file_format
                 scene.render.filepath = original_filepath
@@ -80,119 +79,89 @@ class TWEENKIS_OT_RenderPlayblast(bpy.types.Operator):
             self.report({'ERROR'}, f"Tweenkis Playblast: {e}")
             return {'CANCELLED'}
     
-    def create_overlay_objects(self, context, filename):
-        """Create text objects for frame number and filename overlay"""
-        overlay_objects = []
-        scene = context.scene
-        
+    def add_2d_text_overlay(self, input_video, output_video, filename, scene):
+        """Add 2D text overlay to video using FFmpeg"""
         try:
-            # Create collection for overlays
-            overlay_collection_name = "_Tweenkis_Playblast_Overlay"
-            overlay_collection = bpy.data.collections.get(overlay_collection_name)
+            import subprocess
             
-            if overlay_collection is None:
-                overlay_collection = bpy.data.collections.new(overlay_collection_name)
-                context.scene.collection.children.link(overlay_collection)
+            # Check if FFmpeg is available
+            try:
+                subprocess.run(['ffmpeg', '-version'], capture_output=True, check=True)
+            except (subprocess.CalledProcessError, FileNotFoundError):
+                print("Tweenkis: FFmpeg not found. Please install FFmpeg for text overlays.")
+                return False
             
-            # Clear existing overlay objects
-            for obj in list(overlay_collection.objects):
-                bpy.data.objects.remove(obj, do_unlink=True)
+            # Get video info for positioning
+            probe_cmd = [
+                'ffprobe', '-v', 'quiet', '-print_format', 'json', 
+                '-show_streams', input_video
+            ]
             
-            # Get camera or viewport info for positioning
-            camera = scene.camera
-            if not camera:
-                # No camera, create text in world space
-                text_location = Vector((10, 10, 5))
-            else:
-                # Position relative to camera view
-                text_location = camera.location + Vector((5, 5, 2))
-            
-            # Create frame number text
-            frame_text_data = bpy.data.curves.new(name="Tweenkis_Frame_Text", type='FONT')
-            frame_text_data.body = f"Frame: {scene.frame_current}"
-            frame_text_data.size = 2.0
-            frame_text_data.align_x = 'RIGHT'
-            frame_text_data.align_y = 'TOP'
-            
-            frame_text_obj = bpy.data.objects.new("Tweenkis_Frame_Text", frame_text_data)
-            frame_text_obj.location = text_location + Vector((0, 0, 1))
-            overlay_collection.objects.link(frame_text_obj)
-            overlay_objects.append(frame_text_obj)
-            
-            # Create filename text
-            filename_text_data = bpy.data.curves.new(name="Tweenkis_Filename_Text", type='FONT')
-            filename_text_data.body = filename
-            filename_text_data.size = 1.5
-            filename_text_data.align_x = 'RIGHT'
-            filename_text_data.align_y = 'TOP'
-            
-            filename_text_obj = bpy.data.objects.new("Tweenkis_Filename_Text", filename_text_data)
-            filename_text_obj.location = text_location
-            overlay_collection.objects.link(filename_text_obj)
-            overlay_objects.append(filename_text_obj)
-            
-            # Make overlay objects visible but non-selectable
-            for obj in overlay_objects:
-                obj.hide_select = True
+            try:
+                probe_result = subprocess.run(probe_cmd, capture_output=True, text=True, check=True)
+                import json
+                video_info = json.loads(probe_result.stdout)
                 
-                # Create overlay material
-                if not obj.data.materials:
-                    overlay_material = self.create_overlay_material()
-                    obj.data.materials.append(overlay_material)
+                # Get video dimensions
+                video_stream = next(s for s in video_info['streams'] if s['codec_type'] == 'video')
+                width = int(video_stream['width'])
+                height = int(video_stream['height'])
+                
+                # Calculate font size based on video resolution
+                font_size = max(12, width // 80)  # Adaptive font size
+                small_font_size = max(10, width // 100)
+                
+                # Position calculations
+                margin = width // 100  # 1% margin
+                bottom_margin = height // 50  # 2% from bottom
+                
+            except (subprocess.CalledProcessError, json.JSONDecodeError, StopIteration):
+                # Fallback values if probe fails
+                width, height = 1920, 1080
+                font_size = 24
+                small_font_size = 18
+                margin = 20
+                bottom_margin = 40
             
-            # Add driver to update frame number during animation
-            if scene.frame_current != scene.frame_start:
-                self.add_frame_driver(frame_text_data)
+            # Create overlay filter with semi-transparent background and text
+            overlay_filter = (
+                f"[0:v]"
+                # Draw semi-transparent background bar
+                f"drawbox=x=0:y=h-{bottom_margin + font_size + 10}:w=w:h={font_size + 20}:"
+                f"color=black@0.7:thickness=fill,"
+                # Add frame number on the left
+                f"drawtext=text='Frame\\: %{{frame_num}}':fontsize={font_size}:"
+                f"fontcolor=white:x={margin}:y=h-{bottom_margin + font_size},"
+                # Add filename on the right
+                f"drawtext=text='{filename}':fontsize={small_font_size}:"
+                f"fontcolor=white:x=w-text_w-{margin}:y=h-{bottom_margin + font_size//2}[v]"
+            )
             
+            # FFmpeg command
+            ffmpeg_cmd = [
+                'ffmpeg', '-y',  # Overwrite output
+                '-i', input_video,
+                '-vf', overlay_filter,
+                '-map', '[v]',
+                '-map', '0:a?',  # Copy audio if present
+                '-c:a', 'copy',  # Copy audio codec
+                '-c:v', 'libx264',
+                '-crf', '18',  # High quality
+                output_video
+            ]
+            
+            # Run FFmpeg
+            result = subprocess.run(ffmpeg_cmd, capture_output=True, text=True)
+            
+            if result.returncode == 0:
+                return True
+            else:
+                print(f"Tweenkis: FFmpeg error - {result.stderr}")
+                return False
+                
         except Exception as e:
-            print(f"Tweenkis: Error creating overlay objects - {e}")
-        
-        return overlay_objects
-    
-    def create_overlay_material(self):
-        """Create material for text overlay"""
-        material_name = "Tweenkis_Overlay_Material"
-        material = bpy.data.materials.get(material_name)
-        
-        if material is None:
-            material = bpy.data.materials.new(material_name)
-            material.use_nodes = True
-            
-            # Clear default nodes
-            material.node_tree.nodes.clear()
-            
-            # Create emission shader for visibility
-            emission = material.node_tree.nodes.new('ShaderNodeEmission')
-            emission.inputs['Color'].default_value = (1.0, 1.0, 1.0, 1.0)  # White
-            emission.inputs['Strength'].default_value = 2.0
-            
-            output = material.node_tree.nodes.new('ShaderNodeOutputMaterial')
-            material.node_tree.links.new(emission.outputs['Emission'], output.inputs['Surface'])
-            
-            # Set for overlay rendering
-            material.blend_method = 'BLEND'
-        
-        return material
-    
-    def add_frame_driver(self, text_data):
-        """Add driver to update frame number text during animation"""
-        try:
-            # Clear existing drivers
-            text_data.driver_remove("body")
-            
-            # Add new driver
-            driver = text_data.driver_add("body")
-            driver.driver.expression = f'"Frame: " + str(frame)'
-            
-            # Add frame variable
-            var = driver.driver.variables.new()
-            var.name = "frame"
-            var.targets[0].id_type = 'SCENE'
-            var.targets[0].id = bpy.context.scene
-            var.targets[0].data_path = "frame_current"
-            
-        except Exception as e:
-            print(f"Tweenkis: Could not add frame driver - {e}")
+            print(f"Tweenkis: Error adding 2D overlay - {e}")
+            return False
 
 
 class TWEENKIS_OT_OpenPlayblastLocation(bpy.types.Operator):

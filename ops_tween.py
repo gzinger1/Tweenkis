@@ -6,6 +6,7 @@ Compatible with Blender 4.0+ and 5.0+
 import bpy
 import bmesh
 from mathutils import Vector, Quaternion
+from .utils_math import unclamped_slerp, unclamped_lerp
 from . import utils_math
 
 # Blender 5.0 compatibility for frame operations
@@ -25,23 +26,43 @@ def get_pose_data(armature_obj, bone_names, frame):
         # Store current frame
         original_frame = bpy.context.scene.frame_current
         
-        # Set frame and update scene with compatibility wrapper
-        set_frame_safe(bpy.context.scene, frame)
-        
-        pose_data = {}
-        for bone_name in bone_names:
-            if bone_name in armature_obj.pose.bones:
-                pbone = armature_obj.pose.bones[bone_name]
-                pose_data[bone_name] = {
-                    'location': pbone.location.copy(),
-                    'rotation': pbone.rotation_quaternion.copy() if pbone.rotation_mode == 'QUATERNION' else pbone.rotation_euler.copy(),
-                    'scale': pbone.scale.copy(),
-                    'rotation_mode': pbone.rotation_mode
-                }
-        
-        # Restore original frame
-        set_frame_safe(bpy.context.scene, original_frame)
-        return pose_data
+        try:
+            # Set frame and update scene with compatibility wrapper
+            set_frame_safe(bpy.context.scene, frame)
+            
+            pose_data = {}
+            for bone_name in bone_names:
+                if bone_name in armature_obj.pose.bones:
+                    pbone = armature_obj.pose.bones[bone_name]
+                    
+                    # Handle different rotation modes
+                    if pbone.rotation_mode == 'QUATERNION':
+                        rotation = pbone.rotation_quaternion.copy()
+                    elif pbone.rotation_mode == 'AXIS_ANGLE':
+                        # Convert AXIS_ANGLE to Quaternion before storing
+                        rotation = pbone.rotation_axis_angle
+                        # rotation_axis_angle returns (angle, axis), convert to quaternion
+                        angle, axis = rotation[0], Vector(rotation[1:4])
+                        rotation = Quaternion(axis, angle)
+                    else:
+                        # Euler modes - convert to quaternion for consistent interpolation
+                        rotation = pbone.rotation_euler.to_quaternion()
+                    
+                    pose_data[bone_name] = {
+                        'location': pbone.location.copy(),
+                        'rotation': rotation,
+                        'scale': pbone.scale.copy(),
+                        'rotation_mode': pbone.rotation_mode,
+                        'original_rotation': pbone.rotation_quaternion.copy() if pbone.rotation_mode == 'QUATERNION' else 
+                                           pbone.rotation_axis_angle[:] if pbone.rotation_mode == 'AXIS_ANGLE' else 
+                                           pbone.rotation_euler.copy()
+                    }
+            
+            return pose_data
+            
+        finally:
+            # Restore original frame - guaranteed to execute even if errors occur
+            set_frame_safe(bpy.context.scene, original_frame)
         
     except Exception as e:
         print(f"Tweenkis Error getting pose data: {e}")
@@ -56,10 +77,16 @@ def apply_pose_data(armature_obj, pose_data):
                 pbone = armature_obj.pose.bones[bone_name]
                 pbone.location = data['location']
                 
+                # Handle rotation based on original rotation mode
                 if data['rotation_mode'] == 'QUATERNION':
                     pbone.rotation_quaternion = data['rotation']
+                elif data['rotation_mode'] == 'AXIS_ANGLE':
+                    # Convert quaternion back to axis-angle
+                    axis, angle = data['rotation'].to_axis_angle()
+                    pbone.rotation_axis_angle = (angle, axis.x, axis.y, axis.z)
                 else:
-                    pbone.rotation_euler = data['rotation']
+                    # Convert quaternion back to euler
+                    pbone.rotation_euler = data['rotation'].to_euler(data['rotation_mode'])
                     
                 pbone.scale = data['scale']
                 
@@ -201,19 +228,12 @@ class TWEENKIS_OT_Breakdown(bpy.types.Operator):
                     prev_data = prev_pose[bone_name]
                     next_data = next_pose[bone_name]
                     
-                    # Interpolate location and scale
-                    tweened_location = utils_math.unclamped_lerp(prev_data['location'], next_data['location'], factor)
-                    tweened_scale = utils_math.unclamped_lerp(prev_data['scale'], next_data['scale'], factor)
+                    # Interpolate location and scale using imported functions
+                    tweened_location = unclamped_lerp(prev_data['location'], next_data['location'], factor)
+                    tweened_scale = unclamped_lerp(prev_data['scale'], next_data['scale'], factor)
                     
-                    # Interpolate rotation
-                    if prev_data['rotation_mode'] == 'QUATERNION':
-                        tweened_rotation = utils_math.unclamped_slerp(prev_data['rotation'], next_data['rotation'], factor)
-                    else:
-                        # For euler rotations, convert to quaternions, interpolate, then convert back
-                        prev_quat = prev_data['rotation'].to_quaternion()
-                        next_quat = next_data['rotation'].to_quaternion()
-                        tweened_quat = utils_math.unclamped_slerp(prev_quat, next_quat, factor)
-                        tweened_rotation = tweened_quat.to_euler(prev_data['rotation'].order)
+                    # Interpolate rotation - all rotations are now stored as quaternions
+                    tweened_rotation = unclamped_slerp(prev_data['rotation'], next_data['rotation'], factor)
                     
                     tweened_pose[bone_name] = {
                         'location': tweened_location,
