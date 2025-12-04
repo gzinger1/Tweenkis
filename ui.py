@@ -1,5 +1,5 @@
 """
-Tweenkis UI Panel - Professional Animation Tools
+Tweenkis UI Panel - Professional Animation Tools with Instant Tween Interface
 Location: 3D Viewport > Sidebar (N) > Tweenkis Tab
 Compatible with Blender 4.0+ and 5.0+
 """
@@ -10,7 +10,6 @@ import bpy
 def has_grid_flow():
     """Check if grid_flow is available (should be in all modern Blender versions)"""
     try:
-        # Test if grid_flow method exists
         return hasattr(bpy.types.UILayout, 'grid_flow')
     except:
         return False
@@ -25,56 +24,60 @@ class Tweenkis_PT_Main(bpy.types.Panel):
     bl_region_type = 'UI'
     bl_category = "Tweenkis"
     
+    @classmethod
+    def poll(cls, context):
+        """Only show panel when armature is selected and in Pose Mode"""
+        return (context.mode == 'POSE' and 
+                context.active_object and 
+                context.active_object.type == 'ARMATURE')
+    
     def draw(self, context):
         layout = self.layout
         scene = context.scene
         
-        # Header info
-        if context.mode != 'POSE':
+        # Status check - show info if no bones selected
+        if not context.selected_pose_bones:
             box = layout.box()
-            box.label(text="Switch to Pose Mode", icon='INFO')
+            box.label(text="Select bones to animate", icon='BONE_DATA')
             return
-            
-        # Overshoot slider (Row 1)
-        row = layout.row()
-        row.prop(scene, "tweenkis_overshoot", text="Overshoot")
         
-        # Quick buttons grid (Row 2)
-        # Use grid_flow if available (modern Blender), fallback to row layout
+        # === INSTANT TWEEN SECTION ===
+        layout.label(text="Instant Tween", icon='KEYTYPE_BREAKDOWN_VEC')
+        
+        # Percentage buttons grid
         if has_grid_flow():
             flow = layout.grid_flow(row_major=True, columns=5, even_columns=True, align=True)
         else:
             flow = layout.row(align=True)
         
-        # Quick percentage buttons
-        quick_ops = [
+        # Instant tween buttons: [-10], [25], [50], [75], [120]
+        tween_values = [
             ("-10", -10),
-            ("25", 25), 
+            ("25", 25),
             ("50", 50),
             ("75", 75),
             ("120", 120)
         ]
         
-        for label, value in quick_ops:
-            op = flow.operator("tweenkis.quick_tween", text=label)
-            op.factor = value
+        for label, factor in tween_values:
+            op = flow.operator("tweenkis.apply_tween", text=label)
+            op.factor = factor
         
-        # Main breakdown button (Row 3)
+        # Preview slider
         layout.separator()
         row = layout.row()
-        row.scale_y = 1.5
-        row.operator("tweenkis.breakdown", text="BREAKDOWN", icon='KEYTYPE_BREAKDOWN_VEC')
+        row.prop(scene, "tweenkis_preview_factor", text="Preview", slider=True)
         
-        # Tools section separator
+        # === TOOLS SECTION ===
         layout.separator()
         layout.label(text="Tools", icon='TOOL_SETTINGS')
         
-        # Push/Pull (Row 5)
+        # Push/Pull
         row = layout.row(align=True)
         row.prop(scene, "tweenkis_push_pull", text="Push/Pull")
         row.operator("tweenkis.push_pull", text="Apply", icon='FULLSCREEN_ENTER')
         
-        # Smart Offset (Row 6)
+        # Smart Offset
         row = layout.row(align=True)
         row.prop(scene, "tweenkis_smart_offset_active", text="Smart Offset")
         
@@ -83,7 +86,7 @@ class Tweenkis_PT_Main(bpy.types.Panel):
             sub.prop(scene, "tweenkis_offset_range", text="Range")
             sub.operator("tweenkis.smart_offset", text="Apply Offset", icon='TRACKING')
         
-        # Additional Tools section
+        # === CURVE TOOLS SECTION ===
         layout.separator()
         layout.label(text="Curve Tools", icon='CURVE_BEZCURVE')
         
@@ -110,7 +113,7 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         row = layout.row()
         row.operator("tweenkis.time_offset", text="Time Offset", icon='TIME')
         
-        # Smart Trail section
+        # === VISUALIZATION SECTION ===
         layout.separator()
         layout.label(text="Visualization", icon='ANIM_DATA')
         
@@ -127,7 +130,7 @@ class Tweenkis_PT_Main(bpy.types.Panel):
             col.prop(scene, "tweenkis_trail_range", text="Range")
             col.prop(scene, "tweenkis_trail_style", text="Style")
         
-        # Ghost section
+        # === ONION SKIN SECTION ===
         layout.separator()
         layout.label(text="Onion Skin", icon='GHOST_ENABLED')
         
@@ -151,7 +154,7 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         if scene.tweenkis_ghost_update_on_release:
             col.operator("tweenkis.update_ghosts", text="Update Ghosts", icon='FILE_REFRESH')
         
-        # Playblast section
+        # === PLAYBLAST SECTION ===
         layout.separator()
         layout.label(text="Playblast", icon='RENDER_ANIMATION')
         
@@ -164,19 +167,16 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         row.operator("tweenkis.render_playblast", text="Render Playblast", icon='RENDER_ANIMATION')
         row.operator("tweenkis.open_playblast_location", text="", icon='FILE_FOLDER')
         
+        # === ADVANCED SETTINGS ===
         # Curve tool properties (show when non-default values)
         if (hasattr(scene, 'tweenkis_smooth_factor') and hasattr(scene, 'tweenkis_noise_strength') and 
             (scene.tweenkis_smooth_factor != 0.5 or scene.tweenkis_noise_strength != 0.1)):
+            layout.separator()
             box = layout.box()
+            box.label(text="Advanced Settings", icon='PREFERENCES')
             col = box.column(align=True)
             col.prop(scene, "tweenkis_smooth_factor", text="Smooth", slider=True)
             col.prop(scene, "tweenkis_noise_strength", text="Noise", slider=True)
-        
-        # Status info
-        if not context.selected_pose_bones:
-            layout.separator()
-            box = layout.box()
-            box.label(text="Select bones to animate", icon='BONE_DATA')
 
 
 def register():

@@ -59,6 +59,15 @@ def register():
             subtype='PERCENTAGE'
         )
         
+        bpy.types.Scene.tweenkis_preview_factor = bpy.props.FloatProperty(
+            name="Preview Factor",
+            description="Live preview tween factor (0-100%) - updates pose in real-time",
+            default=50.0,
+            min=0.0,
+            max=100.0,
+            subtype='PERCENTAGE'
+        )
+        
         bpy.types.Scene.tweenkis_push_pull = bpy.props.FloatProperty(
             name="Push/Pull",
             description="Push (>1.0) exaggerates pose, Pull (<1.0) flattens pose",
@@ -120,6 +129,7 @@ def unregister():
         
         # Remove scene properties
         del bpy.types.Scene.tweenkis_overshoot
+        del bpy.types.Scene.tweenkis_preview_factor
         del bpy.types.Scene.tweenkis_push_pull
         del bpy.types.Scene.tweenkis_smart_offset_active
         del bpy.types.Scene.tweenkis_offset_range
