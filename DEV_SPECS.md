@@ -1,29 +1,40 @@
 TWEENKIS - MASTER DEVELOPER SPECIFICATIONS
 
 1. FEATURE: THE UNCLAMPED TWEEN (CORE)
+**Goal:** Apply percentage-based breakdowns instantly and overwrite existing keys.
 
-Goal: A tweening operator that supports Overshoot (>100%) and Anticipation (<0%).
-Constraint: Standard slerp is clamped [0,1]. We must use custom math.
+### Logic Flow
+1.  **Input:** User clicks a button (e.g., "50%").
+2.  **Context Check:**
+    * Identify Selected Bones.
+    * **Smart Channel Detection:** Check which channels (Loc, Rot, Scale) currently have F-Curves.
+    * *Constraint:* Do NOT insert keys for channels that don't exist yet (unless it's a fresh animation).
+3.  **Neighbor Finding (Crucial Fix):**
+    * Find the closest keyframe strictly *before* current frame (`Prev`).
+    * Find the closest keyframe strictly *after* current frame (`Next`).
+    * *Edge Case:* If standing ON a keyframe, `Prev` is the keyframe before this one, `Next` is the keyframe after.
+    * *Fallback:* If no `Prev`, use Current Pose. If no `Next`, use Current Pose.
+4.  **Math:**
+    * Calculate weighted average using `utils_math.unclamped_slerp`.
+    * Apply to the Scene.
+5.  **Insertion:**
+    * **Force Key:** Immediately insert a keyframe for the calculated values.
+    * **Overwrite:** If a key exists at current frame, replace it.
 
-Implementation Plan
+## 2. UI LAYOUT (The "Calculator" Style)
+* **Remove:** The "Breakdown" button.
+* **Add:** A "Percentage Grid" (Compact Row).
+    * `[-10]` `[25]` `[50]` `[75]` `[120]`
+* **Slider:** A standard property slider that updates the pose in real-time (Preview).
+    * *Note:* Requires manual keying or Auto-Key enabled.
 
-File: ops_tween.py
+## 3. SMART KEYING FILTER
+When inserting keys, the operator must iterate through the bone's F-Curves:
+* If `rotation_quaternion` exists -> Key Rotation.
+* If `location` exists -> Key Location.
+* If `scale` exists -> Key Scale.
+* **Do not** key channels that are not already animated (keeps the graph clean).
 
-Math Helper: Rely on utils_math.py for unclamped_slerp.
-
-Logic:
-
-Get Selected Bones.
-
-Find Previous and Next Keyframes.
-
-Interpolate Position/Scale using Linear Extrapolation.
-
-Interpolate Rotation using Custom Slerp.
-
-Critical: Handle AXIS_ANGLE rotation mode by converting to Quaternion -> Slerp -> Axis Angle.
-
-Insert Keyframe at current frame.
 
 2. FEATURE: SMART OFFSET (ANIM-AIDE STYLE)
 
