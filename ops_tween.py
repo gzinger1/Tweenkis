@@ -211,6 +211,59 @@ def apply_pose_data(armature_obj, pose_data):
         print(f"Tweenkis Error applying pose data: {e}")
 
 
+def get_fcurve_data(armature_obj, bone_names, current_frame):
+    """Get F-curve data for specified bones (compatibility function for curve tools)"""
+    try:
+        fcurve_data = []
+        
+        if not armature_obj.animation_data or not armature_obj.animation_data.action:
+            return fcurve_data
+            
+        action = armature_obj.animation_data.action
+        
+        for bone_name in bone_names:
+            bone_fcurves = []
+            for fcurve in action.fcurves:
+                if f'pose.bones["{bone_name}"]' in fcurve.data_path:
+                    bone_fcurves.append(fcurve)
+            
+            if bone_fcurves:
+                fcurve_data.append({
+                    'bone_name': bone_name,
+                    'fcurves': bone_fcurves
+                })
+        
+        return fcurve_data
+        
+    except Exception as e:
+        print(f"Tweenkis Error getting F-curve data: {e}")
+        return []
+
+
+def get_selected_keyframes(fcurve, current_frame):
+    """Get selected keyframes for an F-curve at or near the current frame (compatibility function)"""
+    try:
+        selected_keys = []
+        
+        # Find keyframes at the current frame
+        for i, keyframe in enumerate(fcurve.keyframe_points):
+            if abs(keyframe.co[0] - current_frame) < 0.5:  # Within half frame tolerance
+                if keyframe.select_control_point:  # If keyframe is selected
+                    selected_keys.append(i)
+        
+        # If no selected keyframes at current frame, return all keyframes at current frame
+        if not selected_keys:
+            for i, keyframe in enumerate(fcurve.keyframe_points):
+                if abs(keyframe.co[0] - current_frame) < 0.5:
+                    selected_keys.append(i)
+        
+        return selected_keys
+        
+    except Exception as e:
+        print(f"Tweenkis Error getting selected keyframes: {e}")
+        return []
+
+
 class TWEENKIS_OT_ApplyTween(bpy.types.Operator):
     """Apply percentage-based tween with smart keying"""
     
