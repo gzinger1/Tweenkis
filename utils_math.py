@@ -130,19 +130,19 @@ def calculate_push_pull(current_pose, prev_pose, next_pose, factor):
                 center_loc = (prev['location'] + next_key['location']) * 0.5
                 center_scale = (prev['scale'] + next_key['scale']) * 0.5
                 
-                # Handle rotation based on rotation mode
+                # Handle rotation based on rotation mode.
+                # NOTE: get_pose_data() always stores rotations as Quaternion objects
+                # (Euler modes are pre-converted via .to_quaternion()), so we never
+                # need to call .to_quaternion() here.
                 if current['rotation_mode'] == 'QUATERNION':
                     center_rot = unclamped_slerp(prev['rotation'], next_key['rotation'], 0.5)
                     result_rot = unclamped_slerp(center_rot, current['rotation'], factor)
                 else:
-                    # For euler rotations, convert to quaternions, interpolate, then convert back
-                    prev_quat = prev['rotation'].to_quaternion()
-                    next_quat = next_key['rotation'].to_quaternion()
-                    current_quat = current['rotation'].to_quaternion()
-                    
-                    center_rot = unclamped_slerp(prev_quat, next_quat, 0.5)
-                    result_quat = unclamped_slerp(center_rot, current_quat, factor)
-                    result_rot = result_quat.to_euler(current['rotation'].order)
+                    # Rotations are already Quaternions (converted by get_pose_data).
+                    # Interpolate in quaternion space and keep as Quaternion.
+                    # apply_pose_data() will convert back to euler via .to_euler().
+                    center_rot = unclamped_slerp(prev['rotation'], next_key['rotation'], 0.5)
+                    result_rot = unclamped_slerp(center_rot, current['rotation'], factor)
                 
                 # Apply push/pull formula: NewPose = Center + (CurrentPose - Center) * Factor
                 result[bone_name] = {

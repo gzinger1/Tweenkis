@@ -6,16 +6,16 @@ Compatible with Blender 4.0+ and 5.0+
 import bpy
 from mathutils import Vector, Quaternion
 from . import utils_math
+from .ops_tween import get_action_fcurves
 
 # Compatibility wrapper for frame setting
 def set_frame_safe(scene, frame):
     """Safely set frame with compatibility for different Blender versions"""
     try:
         scene.frame_set(frame)
-    except:
-        # Fallback for potential API changes
+    except Exception:
+        # Fallback: set frame directly (scene.update() removed in Blender 2.8x)
         scene.frame_current = frame
-        scene.update()
 
 
 class TWEENKIS_OT_SmartOffset(bpy.types.Operator):
@@ -214,9 +214,10 @@ class TWEENKIS_OT_SmartOffset(bpy.types.Operator):
             if not armature_obj.animation_data or not armature_obj.animation_data.action:
                 return False
                 
-            action = armature_obj.animation_data.action
-            
-            for fcurve in action.fcurves:
+            action  = armature_obj.animation_data.action
+            fcurves = get_action_fcurves(action, armature_obj.animation_data)
+
+            for fcurve in fcurves:
                 for bone_name in bone_names:
                     if f'pose.bones["{bone_name}"]' in fcurve.data_path:
                         for keyframe in fcurve.keyframe_points:
@@ -245,21 +246,24 @@ def smart_offset_update(self, context):
 
 
 def register():
-    """Register smart offset operator"""
+    """Register smart offset operator.
+
+    The scene property tweenkis_smart_offset_active is registered here (with the
+    update callback). __init__.py must NOT re-register it — the version defined
+    here (with update=smart_offset_update) takes precedence.
+    """
     try:
         bpy.utils.register_class(TWEENKIS_OT_SmartOffset)
-        
-        # Add update function to the boolean property
-        # This will be called when the property changes
-        if hasattr(bpy.types.Scene, 'tweenkis_smart_offset_active'):
-            # Property already exists from __init__.py, just add update function
-            bpy.types.Scene.tweenkis_smart_offset_active = bpy.props.BoolProperty(
-                name="Smart Offset Mode",
-                description="Enable smart offset mode for pose propagation",
-                default=False,
-                update=smart_offset_update
-            )
-            
+
+        # Register the property with its update callback right here so the
+        # callback is always wired correctly, regardless of import order.
+        bpy.types.Scene.tweenkis_smart_offset_active = bpy.props.BoolProperty(
+            name="Smart Offset Mode",
+            description="Enable smart offset mode for pose propagation",
+            default=False,
+            update=smart_offset_update,
+        )
+
     except Exception as e:
         print(f"Tweenkis Smart Offset Registration Error: {e}")
 

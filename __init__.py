@@ -14,6 +14,12 @@ bl_info = {
 import bpy
 from . import ui, ops_tween, ops_smart_offset, ops_curve_tools, ops_smart_trail, ops_ghost, ops_playblast, utils_math
 
+
+def _preview_tween_update(self, context):
+    """Property update callback: apply live tween preview without keyframing."""
+    from .ops_tween import preview_tween_live
+    preview_tween_live(context)
+
 # Blender version compatibility check
 def check_blender_version():
     """Check if current Blender version is supported"""
@@ -61,11 +67,12 @@ def register():
         
         bpy.types.Scene.tweenkis_preview_factor = bpy.props.FloatProperty(
             name="Preview Factor",
-            description="Live preview tween factor (0-100%) - updates pose in real-time",
+            description="Live preview tween factor (0-100%) — drag to preview pose without committing a keyframe",
             default=50.0,
             min=0.0,
             max=100.0,
-            subtype='PERCENTAGE'
+            subtype='PERCENTAGE',
+            update=_preview_tween_update,
         )
         
         bpy.types.Scene.tweenkis_push_pull = bpy.props.FloatProperty(
@@ -78,12 +85,9 @@ def register():
             soft_max=2.0
         )
         
-        bpy.types.Scene.tweenkis_smart_offset_active = bpy.props.BoolProperty(
-            name="Smart Offset Mode",
-            description="Enable smart offset mode for pose propagation",
-            default=False
-        )
-        
+        # tweenkis_smart_offset_active is registered in ops_smart_offset.register()
+        # (with its update callback) — do NOT re-register it here.
+
         bpy.types.Scene.tweenkis_offset_range = bpy.props.IntProperty(
             name="Offset Range",
             description="Frame range for smart offset propagation",
@@ -131,7 +135,7 @@ def unregister():
         del bpy.types.Scene.tweenkis_overshoot
         del bpy.types.Scene.tweenkis_preview_factor
         del bpy.types.Scene.tweenkis_push_pull
-        del bpy.types.Scene.tweenkis_smart_offset_active
+        # tweenkis_smart_offset_active is deleted in ops_smart_offset.unregister()
         del bpy.types.Scene.tweenkis_offset_range
         del bpy.types.Scene.tweenkis_smooth_factor
         del bpy.types.Scene.tweenkis_noise_strength

@@ -1,366 +1,263 @@
 """
 Tweenkis - Smart Trail Module
-Real-time motion path visualizer using Geometry Nodes
+Real-time motion path visualizer using a simple Curve object.
+
+Geometry Nodes approach was removed — it relied on node types that don't exist
+(GeometryNodeCurveSpline) and was too fragile across Blender versions.
+Replaced with a direct NURBS/Poly curve that is lightweight and always works.
 """
 
 import bpy
 import bmesh
 from mathutils import Vector
-import numpy as np
 
+HELPER_COLLECTION = "_Tweenkis_Helpers"
+TRAIL_MATERIAL_NAME = "Tweenkis_Trail_Material"
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _ensure_helper_collection():
+    """Create or return the helper collection."""
+    col = bpy.data.collections.get(HELPER_COLLECTION)
+    if col is None:
+        col = bpy.data.collections.new(HELPER_COLLECTION)
+        bpy.context.scene.collection.children.link(col)
+    return col
+
+
+def _get_trail_material():
+    """Return (or create) the cyan emission trail material."""
+    mat = bpy.data.materials.get(TRAIL_MATERIAL_NAME)
+    if mat is None:
+        mat = bpy.data.materials.new(TRAIL_MATERIAL_NAME)
+        mat.use_nodes = True
+        nodes = mat.node_tree.nodes
+        links = mat.node_tree.links
+        nodes.clear()
+        emit = nodes.new('ShaderNodeEmission')
+        emit.inputs['Color'].default_value = (0.2, 0.8, 1.0, 1.0)   # Cyan
+        emit.inputs['Strength'].default_value = 2.0
+        out = nodes.new('ShaderNodeOutputMaterial')
+        links.new(emit.outputs['Emission'], out.inputs['Surface'])
+    return mat
+
+
+def _sample_bone_positions(scene, armature_obj, active_bone, frame_range):
+    """
+    Walk through the frame range and record the world-space head position
+    of the bone at every other frame. Returns a list of Vector.
+    """
+    current_frame = scene.frame_current
+    positions = []
+
+    try:
+        start = max(scene.frame_start, current_frame - frame_range)
+        end   = min(scene.frame_end,   current_frame + frame_range)
+
+        step = max(1, frame_range // 30)   # at most ~60 samples total
+
+        for f in range(int(start), int(end) + 1, step):
+            scene.frame_set(f)
+            world_pos = (armature_obj.matrix_world @ active_bone.matrix).translation
+            positions.append(world_pos.copy())
+
+    finally:
+        scene.frame_set(current_frame)
+
+    return positions
+
+
+def _build_trail_curve(trail_name, positions, mat, style='BEADS'):
+    """
+    Create a POLY curve object from a list of world-space positions.
+
+    style='BEADS' — tube/pipe cross-section so sample spacing is clearly visible
+    style='LINE'  — flat hairline curve with no bevel, minimal visual noise
+
+    Returns the new curve object.
+    """
+    curve_data = bpy.data.curves.new(trail_name + "_curve", type='CURVE')
+    curve_data.dimensions = '3D'
+    curve_data.resolution_u = 1
+    curve_data.fill_mode = 'FULL'
+
+    if style == 'LINE':
+        curve_data.bevel_depth      = 0.0   # no cross-section — thin viewport line
+        curve_data.bevel_resolution = 0
+    else:                                    # 'BEADS' (default)
+        curve_data.bevel_depth      = 0.008  # round tube; wide enough to read spacing
+        curve_data.bevel_resolution = 4      # smooth circle cross-section
+
+    spline = curve_data.splines.new('POLY')
+    spline.points.add(len(positions) - 1)    # already has 1 point
+
+    for i, pos in enumerate(positions):
+        spline.points[i].co = (*pos, 1.0)    # POLY points are (x, y, z, w)
+
+    trail_obj = bpy.data.objects.new(trail_name, curve_data)
+    trail_obj.data.materials.append(mat)
+    trail_obj.display_type  = 'TEXTURED'
+    trail_obj.hide_select   = True
+    trail_obj.show_in_front = True
+
+    col = _ensure_helper_collection()
+    col.objects.link(trail_obj)
+
+    return trail_obj
+
+
+def _remove_trail(trail_name):
+    """Remove trail object and its curve data."""
+    obj = bpy.data.objects.get(trail_name)
+    if obj:
+        curve_data = obj.data
+        bpy.data.objects.remove(obj, do_unlink=True)
+        if curve_data and curve_data.users == 0:
+            bpy.data.curves.remove(curve_data)
+
+
+# ---------------------------------------------------------------------------
+# Operators
+# ---------------------------------------------------------------------------
 
 class TWEENKIS_OT_SmartTrail(bpy.types.Operator):
-    """Create or toggle Smart Trail visualization for active bone"""
-    
+    """Toggle Smart Trail motion path for the active bone"""
+
     bl_idname = "tweenkis.smart_trail"
-    bl_label = "Smart Trail"
-    bl_description = "Show motion path with spacing visualization using Geometry Nodes"
+    bl_label  = "Smart Trail"
+    bl_description = "Show or hide a motion path trail for the active bone"
     bl_options = {'REGISTER', 'UNDO'}
-    
+
     @classmethod
     def poll(cls, context):
-        return (context.mode == 'POSE' and 
-                context.active_object and 
+        return (context.mode == 'POSE' and
+                context.active_object and
                 context.active_object.type == 'ARMATURE' and
                 context.active_pose_bone)
-    
+
     def execute(self, context):
         try:
-            scene = context.scene
+            scene        = context.scene
             armature_obj = context.active_object
-            active_bone = context.active_pose_bone
-            
-            # Check if trail already exists
-            trail_name = f"Trail_{armature_obj.name}_{active_bone.name}"
-            existing_trail = bpy.data.objects.get(trail_name)
-            
-            if existing_trail:
-                # Toggle visibility or remove
-                if scene.tweenkis_smart_trail_active:
-                    self.remove_trail(existing_trail)
-                    scene.tweenkis_smart_trail_active = False
-                    self.report({'INFO'}, "Tweenkis: Smart Trail disabled")
-                else:
-                    existing_trail.hide_viewport = False
-                    scene.tweenkis_smart_trail_active = True
-                    self.report({'INFO'}, "Tweenkis: Smart Trail enabled")
+            active_bone  = context.active_pose_bone
+            trail_name   = f"Trail_{armature_obj.name}_{active_bone.name}"
+
+            existing = bpy.data.objects.get(trail_name)
+
+            if existing:
+                # Trail already exists — remove it (toggle off)
+                _remove_trail(trail_name)
+                scene.tweenkis_smart_trail_active = False
+                self.report({'INFO'}, "Tweenkis: Smart Trail removed")
             else:
-                # Create new trail
-                self.create_trail(context, armature_obj, active_bone, trail_name)
+                # Build new trail
+                frame_range = getattr(scene, 'tweenkis_trail_range', 20)
+                positions   = _sample_bone_positions(scene, armature_obj, active_bone, frame_range)
+
+                if len(positions) < 2:
+                    self.report({'WARNING'}, "Tweenkis: Not enough animation data to build trail")
+                    return {'CANCELLED'}
+
+                mat   = _get_trail_material()
+                style = getattr(scene, 'tweenkis_trail_style', 'BEADS')
+                _build_trail_curve(trail_name, positions, mat, style=style)
                 scene.tweenkis_smart_trail_active = True
-                self.report({'INFO'}, f"Tweenkis: Smart Trail created for {active_bone.name}")
-            
+                self.report({'INFO'}, f"Tweenkis: Smart Trail created ({len(positions)} samples)")
+
             return {'FINISHED'}
-            
+
         except Exception as e:
             self.report({'ERROR'}, f"Tweenkis Smart Trail: {e}")
             return {'CANCELLED'}
-    
-    def create_trail(self, context, armature_obj, active_bone, trail_name):
-        """Create the Smart Trail helper object with Geometry Nodes"""
-        
-        # Ensure helper collection exists
-        helper_collection = self.ensure_helper_collection()
-        
-        # Create base mesh (single vertex)
-        mesh = bpy.data.meshes.new(f"{trail_name}_mesh")
-        bm = bmesh.new()
-        bm.verts.new((0, 0, 0))
-        bm.to_mesh(mesh)
-        bm.free()
-        
-        # Create trail object
-        trail_obj = bpy.data.objects.new(trail_name, mesh)
-        helper_collection.objects.link(trail_obj)
-        
-        # Add Copy Transforms constraint to follow the bone
-        constraint = trail_obj.constraints.new('COPY_TRANSFORMS')
-        constraint.target = armature_obj
-        constraint.subtarget = active_bone.name
-        
-        # Create and assign Geometry Nodes modifier
-        geo_nodes_modifier = trail_obj.modifiers.new("SmartTrail_GeoNodes", 'NODES')
-        
-        # Create the node tree
-        node_tree = self.create_trail_node_tree(context, armature_obj, active_bone)
-        geo_nodes_modifier.node_group = node_tree
-        
-        # Set trail object properties
-        trail_obj.display_type = 'WIRE'
-        trail_obj.hide_select = True
-        
-        # Store reference for cleanup
-        scene = context.scene
-        if not hasattr(scene, 'tweenkis_trail_objects'):
-            scene.tweenkis_trail_objects = []
-        scene.tweenkis_trail_objects.append(trail_obj.name)
-    
-    def create_trail_node_tree(self, context, armature_obj, active_bone):
-        """Create the Geometry Nodes tree for trail visualization"""
-        
-        scene = context.scene
-        frame_range = getattr(scene, 'tweenkis_trail_range', 20)
-        
-        # Create node tree
-        node_tree_name = f"SmartTrail_{armature_obj.name}_{active_bone.name}"
-        node_tree = bpy.data.node_groups.new(node_tree_name, 'GeometryNodeTree')
-        
-        # Create input/output nodes
-        input_node = node_tree.nodes.new('NodeGroupInput')
-        output_node = node_tree.nodes.new('NodeGroupOutput')
-        
-        # Create node tree interface
-        node_tree.interface.new_socket(name="Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
-        node_tree.interface.new_socket(name="Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
-        
-        # Position nodes
-        input_node.location = (-800, 0)
-        output_node.location = (800, 0)
-        
-        # Create trail curve points
-        points = self.sample_animation_points(context, armature_obj, active_bone, frame_range)
-        
-        if len(points) < 2:
-            # Fallback: create simple line
-            points = [Vector((0, 0, 0)), Vector((1, 0, 0))]
-        
-        # Create curve from points
-        curve_node = node_tree.nodes.new('GeometryNodeCurvePrimitiveLine')
-        curve_node.location = (-600, 100)
-        
-        # Convert points to curve
-        points_node = node_tree.nodes.new('GeometryNodeInputPosition')
-        points_node.location = (-600, -100)
-        
-        # Create curve from sampled points (simplified approach)
-        curve_points_node = node_tree.nodes.new('GeometryNodeCurveSpline')
-        curve_points_node.location = (-400, 0)
-        
-        # Instance spheres on curve points for spacing visualization
-        sphere_node = node_tree.nodes.new('GeometryNodeMeshUVSphere')
-        sphere_node.location = (-400, -200)
-        sphere_node.inputs['Radius'].default_value = 0.05
-        sphere_node.inputs['Rings'].default_value = 8
-        sphere_node.inputs['Segments'].default_value = 8
-        
-        # Instance on points
-        instance_node = node_tree.nodes.new('GeometryNodeInstanceOnPoints')
-        instance_node.location = (-200, 0)
-        
-        # Curve to points for instancing
-        curve_to_points_node = node_tree.nodes.new('GeometryNodeCurveToPoints')
-        curve_to_points_node.location = (-400, 100)
-        curve_to_points_node.inputs['Count'].default_value = max(len(points), 10)
-        
-        # Realize instances
-        realize_node = node_tree.nodes.new('GeometryNodeRealizeInstances')
-        realize_node.location = (0, 0)
-        
-        # Join geometry (curve + spheres)
-        join_node = node_tree.nodes.new('GeometryNodeJoinGeometry')
-        join_node.location = (200, 0)
-        
-        # Create curve material for visibility
-        curve_material_node = node_tree.nodes.new('GeometryNodeSetMaterial')
-        curve_material_node.location = (400, 100)
-        
-        # Set up material
-        trail_material = self.create_trail_material()
-        curve_material_node.inputs['Material'].default_value = trail_material
-        
-        # Connect nodes
-        links = node_tree.links
-        
-        # Basic curve setup
-        links.new(curve_node.outputs['Curve'], curve_to_points_node.inputs['Curve'])
-        links.new(curve_to_points_node.outputs['Points'], instance_node.inputs['Points'])
-        links.new(sphere_node.outputs['Mesh'], instance_node.inputs['Instance'])
-        links.new(instance_node.outputs['Instances'], realize_node.inputs['Geometry'])
-        
-        # Join curve and spheres
-        links.new(curve_node.outputs['Curve'], join_node.inputs['Geometry'])
-        links.new(realize_node.outputs['Geometry'], join_node.inputs['Geometry'])
-        
-        # Apply material and output
-        links.new(join_node.outputs['Geometry'], curve_material_node.inputs['Geometry'])
-        links.new(curve_material_node.outputs['Geometry'], output_node.inputs['Geometry'])
-        
-        return node_tree
-    
-    def sample_animation_points(self, context, armature_obj, active_bone, frame_range):
-        """Sample bone positions across frame range to build trail curve"""
-        
-        scene = context.scene
-        current_frame = scene.frame_current
-        points = []
-        
-        # Store original frame
-        original_frame = current_frame
-        
-        try:
-            # Sample positions from past frames
-            for offset in range(-frame_range, frame_range + 1, 2):
-                sample_frame = current_frame + offset
-                
-                # Clamp to scene frame range
-                if sample_frame < scene.frame_start:
-                    continue
-                if sample_frame > scene.frame_end:
-                    break
-                
-                # Set frame and update scene
-                scene.frame_set(sample_frame)
-                
-                # Get bone world position
-                bone_matrix = armature_obj.matrix_world @ active_bone.matrix
-                bone_pos = bone_matrix.translation
-                
-                points.append(bone_pos.copy())
-            
-        finally:
-            # Restore original frame
-            scene.frame_set(original_frame)
-        
-        return points
-    
-    def create_trail_material(self):
-        """Create material for trail visualization"""
-        
-        mat_name = "Tweenkis_Trail_Material"
-        mat = bpy.data.materials.get(mat_name)
-        
-        if mat is None:
-            mat = bpy.data.materials.new(mat_name)
-            mat.use_nodes = True
-            
-            # Clear default nodes
-            mat.node_tree.nodes.clear()
-            
-            # Create emission shader for visibility
-            emission_node = mat.node_tree.nodes.new('ShaderNodeEmission')
-            emission_node.inputs['Color'].default_value = (0.2, 0.8, 1.0, 1.0)  # Cyan
-            emission_node.inputs['Strength'].default_value = 1.0
-            
-            output_node = mat.node_tree.nodes.new('ShaderNodeOutputMaterial')
-            
-            # Connect nodes
-            mat.node_tree.links.new(emission_node.outputs['Emission'], output_node.inputs['Surface'])
-        
-        return mat
-    
-    def ensure_helper_collection(self):
-        """Ensure the helper collection exists"""
-        
-        collection_name = "_Tweenkis_Helpers"
-        collection = bpy.data.collections.get(collection_name)
-        
-        if collection is None:
-            collection = bpy.data.collections.new(collection_name)
-            bpy.context.scene.collection.children.link(collection)
-            
-            # Hide collection in viewport by default
-            collection.hide_viewport = False  # Keep visible for now
-        
-        return collection
-    
-    def remove_trail(self, trail_obj):
-        """Remove trail object and cleanup"""
-        
-        # Remove from scene
-        if trail_obj.name in bpy.context.scene.objects:
-            bpy.data.objects.remove(trail_obj, do_unlink=True)
-        
-        # Cleanup node tree if no other objects use it
-        if trail_obj.modifiers and trail_obj.modifiers[0].node_group:
-            node_tree = trail_obj.modifiers[0].node_group
-            if node_tree.users <= 1:
-                bpy.data.node_groups.remove(node_tree)
 
 
 class TWEENKIS_OT_ClearAllTrails(bpy.types.Operator):
-    """Clear all Smart Trails in the scene"""
-    
+    """Remove all Smart Trail objects from the scene"""
+
     bl_idname = "tweenkis.clear_all_trails"
-    bl_label = "Clear All Trails"
+    bl_label  = "Clear All Trails"
     bl_description = "Remove all Smart Trail visualizations"
     bl_options = {'REGISTER', 'UNDO'}
-    
+
     def execute(self, context):
         try:
             count = 0
-            collection = bpy.data.collections.get("_Tweenkis_Helpers")
-            
-            if collection:
-                # Remove all trail objects
-                for obj in list(collection.objects):
+            col   = bpy.data.collections.get(HELPER_COLLECTION)
+
+            if col:
+                for obj in list(col.objects):
                     if obj.name.startswith("Trail_"):
+                        curve_data = obj.data
                         bpy.data.objects.remove(obj, do_unlink=True)
+                        if curve_data and curve_data.users == 0:
+                            bpy.data.curves.remove(curve_data)
                         count += 1
-                
-                # Remove collection if empty
-                if len(collection.objects) == 0:
-                    bpy.data.collections.remove(collection)
-            
-            # Reset scene property
+
+                # Remove collection if it is now empty
+                if len(col.objects) == 0:
+                    bpy.data.collections.remove(col)
+
             context.scene.tweenkis_smart_trail_active = False
-            
-            if count > 0:
-                self.report({'INFO'}, f"Tweenkis: Cleared {count} Smart Trails")
-            else:
-                self.report({'INFO'}, "Tweenkis: No Smart Trails to clear")
-            
+
+            msg = f"Tweenkis: Cleared {count} Smart Trails" if count else "Tweenkis: No Smart Trails to clear"
+            self.report({'INFO'}, msg)
             return {'FINISHED'}
-            
+
         except Exception as e:
             self.report({'ERROR'}, f"Tweenkis: {e}")
             return {'CANCELLED'}
 
 
+# ---------------------------------------------------------------------------
+# Register / Unregister
+# ---------------------------------------------------------------------------
+
 def register():
-    """Register Smart Trail operators"""
+    """Register Smart Trail operators and scene properties."""
     try:
         bpy.utils.register_class(TWEENKIS_OT_SmartTrail)
         bpy.utils.register_class(TWEENKIS_OT_ClearAllTrails)
-        
-        # Add scene properties
+
         bpy.types.Scene.tweenkis_smart_trail_active = bpy.props.BoolProperty(
             name="Smart Trail Active",
-            description="Smart Trail visualization is active",
-            default=False
+            description="Smart Trail visualization is currently active",
+            default=False,
         )
-        
+
         bpy.types.Scene.tweenkis_trail_range = bpy.props.IntProperty(
             name="Trail Range",
-            description="Number of frames to sample for trail",
+            description="Number of frames to sample in each direction for the trail",
             default=20,
             min=5,
-            max=100
+            max=100,
         )
-        
+
         bpy.types.Scene.tweenkis_trail_style = bpy.props.EnumProperty(
             items=[
-                ('BEADS', 'Beads', 'Show spacing with sphere instances'),
-                ('LINE', 'Line', 'Show simple curve line')
+                ('BEADS', 'Beads', 'Tube curve — shows spacing clearly'),
+                ('LINE',  'Line',  'Thin line curve'),
             ],
             name="Trail Style",
-            description="Visualization style for Smart Trail",
-            default='BEADS'
+            description="Visual style for the Smart Trail",
+            default='BEADS',
         )
-        
+
     except Exception as e:
         print(f"Tweenkis Smart Trail Registration Error: {e}")
 
 
 def unregister():
-    """Unregister Smart Trail operators"""
+    """Unregister Smart Trail operators and scene properties."""
     try:
         bpy.utils.unregister_class(TWEENKIS_OT_ClearAllTrails)
         bpy.utils.unregister_class(TWEENKIS_OT_SmartTrail)
-        
-        # Remove scene properties
+
         del bpy.types.Scene.tweenkis_smart_trail_active
         del bpy.types.Scene.tweenkis_trail_range
         del bpy.types.Scene.tweenkis_trail_style
-        
+
     except Exception as e:
         print(f"Tweenkis Smart Trail Unregistration Error: {e}")

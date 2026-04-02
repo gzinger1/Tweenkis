@@ -6,59 +6,74 @@
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
 ![Status](https://img.shields.io/badge/Status-Alpha-orange.svg)
 
-Professional animation tools designed for Maya users migrating to Blender. Built by animators, for animators.
+Professional animation tools for Blender, built for animators coming from Maya (TweenMachine, AnimBot). Everything lives in one clean N-Panel tab so you never have to leave the viewport.
 
-## 🚀 Features
+---
 
-- **🎯 Unclamped Tweening**: Overshoot (>100%) and anticipation (<0%) support
-- **⚡ Smart Offset**: Intelligent pose propagation with smooth falloff
-- **💪 Push/Pull**: Exaggerate or flatten poses instantly
-- **🎨 Advanced Curve Tools**: Smooth, noise, blend, ease, scale, and time offset
-- **👻 Optimized Onion Skin**: Performance-focused ghost visualization
-- **🐍 Smart Trail**: Real-time motion paths with spacing analysis
-- **🎬 Render Playblast**: Viewport rendering with optional frame/filename overlays
-- **🎛️ Professional UI**: Clean N-Panel with organized sections and quick presets
+## 🚀 Features at a Glance
+
+| Feature | What it does |
+|---|---|
+| **Instant Tween** | Snap the current pose to any % between surrounding keyframes — including overshoot and anticipation |
+| **Preview Slider** | Drag to scrub between keyframes live, without committing a keyframe |
+| **Push / Pull** | Exaggerate or soften the current pose away from or toward the animation average |
+| **Smart Offset** | Ripple a pose change forward or backward in time with a smooth falloff |
+| **Curve Tools** | Smooth, add noise, ease in/out, blend to neighbor, scale keys, time-offset — all without opening the Graph Editor |
+| **Smart Trail** | Draw a live motion path arc for any bone, in Beads or Line style |
+| **Onion Skin (Ghosts)** | Semi-transparent copies of the rig or the actual deformed mesh at surrounding frames |
+| **Render Playblast** | Export a viewport preview video with optional frame/filename overlays |
+
+---
 
 ## 📥 Installation
 
-1. **Download** the repository as ZIP from GitHub
-2. **Install** in Blender: `Edit → Preferences → Add-ons → Install...`
-3. **Select** the ZIP file and install
-4. **Enable** "Tweenkis" in the add-ons list  
-5. **Access** via 3D Viewport sidebar (N) → "Tweenkis" tab
+1. Download the repository as a ZIP from GitHub
+2. In Blender: `Edit → Preferences → Add-ons → Install...`
+3. Select the ZIP and install
+4. Enable **"Tweenkis"** in the add-ons list
+5. Open the sidebar in the 3D Viewport with **N**, then click the **Tweenkis** tab
 
-*Requires Blender 4.0+ (including 5.0+ support)*
+*Requires Blender 4.0 or later. Fully tested on Blender 5.1.*
 
-## 🎯 Quick Start
+---
 
-1. Switch to **Pose mode** and select bones
-2. Position between keyframes
-3. Use **overshoot slider** or **quick buttons** (-10, 25, 50, 75, 120%)
-4. Click **BREAKDOWN** to apply
+## ⚡ Quick Start
 
-## 🎛️ Key Controls
+1. Select your character's rig and enter **Pose Mode**
+2. Select the bones you want to affect
+3. Position the playhead between two keyframes
+4. Hit one of the instant tween buttons (**25**, **50**, **75**, **120**…) to snap to that blend
+5. Or drag the **Preview** slider to audition a pose before committing it
 
-| Tool | Function | Usage |
-|------|----------|-------|
-| **Breakdown** | Main tweening with overshoot | -50% to 150% |
-| **Push/Pull** | Pose exaggeration | 0.1x to 2.0x multiplier |
-| **Smart Offset** | Pose propagation | ±50 frame range |
-| **Create Ghosts** | Onion skin visualization | Bones/Mesh modes, 1-10 steps |
-| **Smart Trail** | Motion path display | Real-time with spacing analysis |
-| **Render Playblast** | Viewport animation render | H.264 export with overlays |
+---
 
-- **Blender 4.0+** and **5.0+** compatible
+## 📖 Full Feature Guide
+
+See **[FEATURE_GUIDE.md](FEATURE_GUIDE.md)** for detailed instructions and workflow tips for every feature.
+
+---
+
+## ⚙️ Requirements
+
+- Blender 4.0+ (including 5.0 / 5.1)
+- Any rigged character — FK, IK, or mixed rigs all work
+- Bones must be keyframed on surrounding frames for tween tools to work
+
+---
 
 ## 🐛 Troubleshooting
 
-**Buttons grayed out?** → Switch to Pose mode and select bones  
-**"Need keyframes" warning?** → Create keyframes on surrounding frames first  
-**Smart Offset not working?** → Toggle Smart Offset mode, then apply  
-**Playblast not rendering?** → Check viewport shading and output folder permissions
+**Panel not visible?** → You must be in Pose Mode with an armature selected
+**Buttons grayed out?** → Select at least one bone
+**Tween does nothing?** → Make sure there are keyframes on frames before and after the current frame
+**Smart Offset not working?** → Toggle the Smart Offset checkbox on, then click Apply
+**Playblast not rendering?** → Check that your output folder exists and is writable
+
+---
 
 ## 📄 License
 
-MIT License - Use freely, modify, distribute. See `LICENSE` file for details.
+MIT — use freely, modify, distribute. See `LICENSE` for details.
 
 ## 🙏 Credits
 

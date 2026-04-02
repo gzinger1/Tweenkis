@@ -8,8 +8,8 @@ import math
 from mathutils import Vector, Quaternion
 
 from .ops_tween import (
-    find_keyframes, get_pose_data, apply_pose_data, 
-    get_fcurve_data, get_selected_keyframes
+    find_keyframes, get_pose_data, apply_pose_data,
+    get_fcurve_data, get_selected_keyframes, smart_key_insert
 )
 
 
@@ -246,15 +246,11 @@ class TWEENKIS_OT_BlendNeighbor(bpy.types.Operator):
                     blended_location = utils_math.unclamped_lerp(current_data['location'], target_data['location'], self.factor)
                     blended_scale = utils_math.unclamped_lerp(current_data['scale'], target_data['scale'], self.factor)
                     
-                    # Blend rotation
-                    if current_data['rotation_mode'] == 'QUATERNION':
-                        blended_rotation = utils_math.unclamped_slerp(current_data['rotation'], target_data['rotation'], self.factor)
-                    else:
-                        # For euler rotations
-                        current_quat = current_data['rotation'].to_quaternion()
-                        target_quat = target_data['rotation'].to_quaternion()
-                        blended_quat = utils_math.unclamped_slerp(current_quat, target_quat, self.factor)
-                        blended_rotation = blended_quat.to_euler(current_data['rotation'].order)
+                    # Blend rotation.
+                    # Rotations are always stored as Quaternions by get_pose_data(),
+                    # so we can use unclamped_slerp directly regardless of rotation_mode.
+                    # apply_pose_data() handles the final Euler conversion when needed.
+                    blended_rotation = utils_math.unclamped_slerp(current_data['rotation'], target_data['rotation'], self.factor)
                     
                     blended_pose[bone_name] = {
                         'location': blended_location,
@@ -265,10 +261,10 @@ class TWEENKIS_OT_BlendNeighbor(bpy.types.Operator):
             
             # Apply the blended pose
             apply_pose_data(armature_obj, blended_pose)
-            
-            # Insert keyframes
-            bpy.ops.anim.keyframe_insert_menu(type='LocRotScale')
-            
+
+            # Smart key: only key channels that already exist
+            smart_key_insert(armature_obj, selected_bones)
+
             direction_name = "left" if self.direction == 'LEFT' else "right"
             self.report({'INFO'}, f"Tweenkis: Blended {self.factor:.1%} toward {direction_name} neighbor")
             return {'FINISHED'}
@@ -367,15 +363,9 @@ class TWEENKIS_OT_EaseInOut(bpy.types.Operator):
                     eased_location = utils_math.unclamped_lerp(prev_data['location'], next_data['location'], eased_ratio)
                     eased_scale = utils_math.unclamped_lerp(prev_data['scale'], next_data['scale'], eased_ratio)
                     
-                    # Interpolate rotation
-                    if prev_data['rotation_mode'] == 'QUATERNION':
-                        eased_rotation = utils_math.unclamped_slerp(prev_data['rotation'], next_data['rotation'], eased_ratio)
-                    else:
-                        # For euler rotations
-                        prev_quat = prev_data['rotation'].to_quaternion()
-                        next_quat = next_data['rotation'].to_quaternion()
-                        eased_quat = utils_math.unclamped_slerp(prev_quat, next_quat, eased_ratio)
-                        eased_rotation = eased_quat.to_euler(prev_data['rotation'].order)
+                    # Interpolate rotation.
+                    # Rotations are always Quaternions from get_pose_data(); use slerp directly.
+                    eased_rotation = utils_math.unclamped_slerp(prev_data['rotation'], next_data['rotation'], eased_ratio)
                     
                     eased_pose[bone_name] = {
                         'location': eased_location,
@@ -386,10 +376,10 @@ class TWEENKIS_OT_EaseInOut(bpy.types.Operator):
             
             # Apply the eased pose
             apply_pose_data(armature_obj, eased_pose)
-            
-            # Insert keyframes
-            bpy.ops.anim.keyframe_insert_menu(type='LocRotScale')
-            
+
+            # Smart key: only key channels that already exist
+            smart_key_insert(armature_obj, selected_bones)
+
             ease_name = self.ease_type.replace('_', ' ').title()
             self.report({'INFO'}, f"Tweenkis: Applied {ease_name} transition")
             return {'FINISHED'}
@@ -481,31 +471,23 @@ class TWEENKIS_OT_ScaleKeys(bpy.types.Operator):
                             scale_center_loc = (prev_data['location'] + next_data['location']) * 0.5
                             scale_center_scale = (prev_data['scale'] + next_data['scale']) * 0.5
                             
-                            if prev_data['rotation_mode'] == 'QUATERNION':
-                                scale_center_rot = utils_math.unclamped_slerp(prev_data['rotation'], next_data['rotation'], 0.5)
-                            else:
-                                prev_quat = prev_data['rotation'].to_quaternion()
-                                next_quat = next_data['rotation'].to_quaternion()
-                                scale_center_rot = utils_math.unclamped_slerp(prev_quat, next_quat, 0.5)
+                            # Rotations are always Quaternions from get_pose_data().
+                            scale_center_rot = utils_math.unclamped_slerp(prev_data['rotation'], next_data['rotation'], 0.5)
                         else:
                             continue
-                            
+
                     else:  # NEIGHBORS
                         # Use linear interpolation point as center
                         if bone_name in prev_pose and bone_name in next_pose:
                             prev_data = prev_pose[bone_name]
                             next_data = next_pose[bone_name]
                             frame_ratio = (current_frame - prev_frame) / (next_frame - prev_frame)
-                            
+
                             scale_center_loc = utils_math.unclamped_lerp(prev_data['location'], next_data['location'], frame_ratio)
                             scale_center_scale = utils_math.unclamped_lerp(prev_data['scale'], next_data['scale'], frame_ratio)
-                            
-                            if prev_data['rotation_mode'] == 'QUATERNION':
-                                scale_center_rot = utils_math.unclamped_slerp(prev_data['rotation'], next_data['rotation'], frame_ratio)
-                            else:
-                                prev_quat = prev_data['rotation'].to_quaternion()
-                                next_quat = next_data['rotation'].to_quaternion()
-                                scale_center_rot = utils_math.unclamped_slerp(prev_quat, next_quat, frame_ratio)
+
+                            # Rotations are always Quaternions from get_pose_data().
+                            scale_center_rot = utils_math.unclamped_slerp(prev_data['rotation'], next_data['rotation'], frame_ratio)
                         else:
                             continue
                     
@@ -516,14 +498,10 @@ class TWEENKIS_OT_ScaleKeys(bpy.types.Operator):
                     scaled_location = scale_center_loc + delta_loc * self.scale_factor
                     scaled_scale = scale_center_scale + delta_scale * self.scale_factor
                     
-                    # For rotation, scale the difference (simplified approach)
-                    if current_data['rotation_mode'] == 'QUATERNION':
-                        # Use slerp with scale factor as influence
-                        scaled_rotation = utils_math.unclamped_slerp(scale_center_rot, current_data['rotation'], self.scale_factor)
-                    else:
-                        scale_center_euler = scale_center_rot.to_euler(current_data['rotation'].order)
-                        delta_rot = current_data['rotation'] - scale_center_euler
-                        scaled_rotation = scale_center_euler + delta_rot * self.scale_factor
+                    # For rotation, scale using slerp in quaternion space.
+                    # Rotations are always Quaternions from get_pose_data(), so this works
+                    # uniformly for both QUATERNION and Euler rotation modes.
+                    scaled_rotation = utils_math.unclamped_slerp(scale_center_rot, current_data['rotation'], self.scale_factor)
                     
                     scaled_pose[bone_name] = {
                         'location': scaled_location,
@@ -534,10 +512,10 @@ class TWEENKIS_OT_ScaleKeys(bpy.types.Operator):
             
             # Apply the scaled pose
             apply_pose_data(armature_obj, scaled_pose)
-            
-            # Insert keyframes
-            bpy.ops.anim.keyframe_insert_menu(type='LocRotScale')
-            
+
+            # Smart key: only key channels that already exist
+            smart_key_insert(armature_obj, selected_bones)
+
             mode_name = self.scale_mode.title()
             self.report({'INFO'}, f"Tweenkis: Scaled keys {self.scale_factor:.2f}x relative to {mode_name}")
             return {'FINISHED'}
@@ -657,10 +635,10 @@ class TWEENKIS_OT_TimeOffset(bpy.types.Operator):
                 
                 # Apply the offset pose
                 apply_pose_data(armature_obj, offset_pose)
-                
-                # Insert keyframes
-                bpy.ops.anim.keyframe_insert_menu(type='LocRotScale')
-                
+
+                # Smart key: only key channels that already exist
+                smart_key_insert(armature_obj, selected_bones)
+
                 self.report({'INFO'}, f"Tweenkis: Created new keyframes with {self.offset_frames:.1f} frame time offset")
             
             return {'FINISHED'}

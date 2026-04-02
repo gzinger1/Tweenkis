@@ -143,12 +143,14 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         box = layout.box()
         col = box.column(align=True)
         col.prop(scene, "tweenkis_ghost_mode", text="Mode")
+        if scene.tweenkis_ghost_mode == 'MESH':
+            col.label(text="Ghosts the deformed mesh", icon='INFO')
         
         row = col.row(align=True)
         row.prop(scene, "tweenkis_ghost_steps", text="Steps")
         row.prop(scene, "tweenkis_ghost_step_size", text="Size")
         
-        col.prop(scene, "tweenkis_ghost_update_on_release", text="Update on Release")
+        col.prop(scene, "tweenkis_ghost_update_on_release", text="Auto-Update on Frame Change")
         
         # Update button when in release mode
         if scene.tweenkis_ghost_update_on_release:

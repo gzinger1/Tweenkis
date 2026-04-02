@@ -8,15 +8,55 @@ import bpy
 from mathutils import Vector, Quaternion
 from .utils_math import unclamped_slerp, unclamped_lerp
 
-# Blender 5.0 compatibility for frame operations
+# ---------------------------------------------------------------------------
+# Blender version compatibility helpers
+# ---------------------------------------------------------------------------
+
 def set_frame_safe(scene, frame):
-    """Safely set frame with compatibility for different Blender versions"""
+    """Safely set frame — scene.update() was removed in Blender 2.8x."""
     try:
         scene.frame_set(frame)
-    except:
-        # Fallback for potential API changes
+    except Exception:
         scene.frame_current = frame
-        scene.update()
+
+
+def get_action_fcurves(action, animation_data=None):
+    """
+    Return a flat list of FCurves from an action.
+
+    Blender 4.x: action.fcurves  (direct attribute)
+    Blender 5.x: action.layers[n].strips[n].channelbag(slot).fcurves
+                 (layered animation system, action.fcurves removed)
+    """
+    # ── Blender 4.x ──────────────────────────────────────────────────────
+    if hasattr(action, 'fcurves'):
+        return list(action.fcurves)
+
+    # ── Blender 5.x ──────────────────────────────────────────────────────
+    if not (hasattr(action, 'layers') and action.layers):
+        return []
+
+    # Prefer the slot that matches this object so we don't bleed into
+    # multi-slot actions (rare but possible).
+    slot = None
+    if animation_data and hasattr(animation_data, 'action_slot'):
+        slot = animation_data.action_slot
+
+    fcurves = []
+    for layer in action.layers:
+        for strip in layer.strips:
+            if slot is not None:
+                try:
+                    cb = strip.channelbag(slot)
+                    if cb:
+                        fcurves.extend(cb.fcurves)
+                    continue
+                except Exception:
+                    pass
+            # Fallback: all channelbags in this strip
+            for cb in strip.channelbags:
+                fcurves.extend(cb.fcurves)
+    return fcurves
 
 
 def find_keyframes(armature_obj, bone_names, current_frame):
@@ -32,12 +72,13 @@ def find_keyframes(armature_obj, bone_names, current_frame):
         
         if not armature_obj.animation_data or not armature_obj.animation_data.action:
             return prev_frame, next_frame
-            
-        action = armature_obj.animation_data.action
-        
+
+        action   = armature_obj.animation_data.action
+        fcurves  = get_action_fcurves(action, armature_obj.animation_data)
+
         # Collect all keyframe times for selected bones
         keyframe_times = set()
-        for fcurve in action.fcurves:
+        for fcurve in fcurves:
             # Check if this fcurve belongs to one of our bones
             for bone_name in bone_names:
                 if f'pose.bones["{bone_name}"]' in fcurve.data_path:
@@ -73,13 +114,14 @@ def get_existing_channels(armature_obj, bone_names):
         
         if not armature_obj.animation_data or not armature_obj.animation_data.action:
             return channels
-            
-        action = armature_obj.animation_data.action
-        
+
+        action  = armature_obj.animation_data.action
+        fcurves = get_action_fcurves(action, armature_obj.animation_data)
+
         for bone_name in bone_names:
             channels[bone_name] = {'location': False, 'rotation': False, 'scale': False}
-            
-            for fcurve in action.fcurves:
+
+            for fcurve in fcurves:
                 if f'pose.bones["{bone_name}"]' in fcurve.data_path:
                     if 'location' in fcurve.data_path:
                         channels[bone_name]['location'] = True
@@ -99,44 +141,33 @@ def smart_key_insert(armature_obj, bone_names):
     """
     Smart keying: Only insert keys for channels that already have F-curves.
     Keeps the graph editor clean by not creating unnecessary channels.
+    Uses direct pbone.keyframe_insert() for Blender 4.x compatibility.
     """
     try:
-        # Get existing channels for each bone
+        current_frame = bpy.context.scene.frame_current
         existing_channels = get_existing_channels(armature_obj, bone_names)
-        
-        # Build keyframe type string based on existing channels
-        for bone_name in bone_names:
-            if bone_name in existing_channels:
-                pbone = armature_obj.pose.bones.get(bone_name)
-                if not pbone:
-                    continue
-                
-                # Select only this bone for targeted keyframe insertion
-                for bone in armature_obj.pose.bones:
-                    bone.bone.select = False
-                pbone.bone.select = True
-                
-                channels = existing_channels[bone_name]
-                keyframe_types = []
-                
-                if channels['location']:
-                    keyframe_types.append('Location')
-                if channels['rotation']:
-                    keyframe_types.append('Rotation')
-                if channels['scale']:
-                    keyframe_types.append('Scaling')
-                
-                # Insert keys for existing channels only
-                if keyframe_types:
-                    for keyframe_type in keyframe_types:
-                        bpy.ops.anim.keyframe_insert(type=keyframe_type)
-        
-        # Restore bone selection
+
         for bone_name in bone_names:
             pbone = armature_obj.pose.bones.get(bone_name)
-            if pbone:
-                pbone.bone.select = True
-                
+            if not pbone or bone_name not in existing_channels:
+                continue
+
+            channels = existing_channels[bone_name]
+
+            if channels['location']:
+                pbone.keyframe_insert(data_path='location', frame=current_frame, group=bone_name)
+
+            if channels['rotation']:
+                if pbone.rotation_mode == 'QUATERNION':
+                    pbone.keyframe_insert(data_path='rotation_quaternion', frame=current_frame, group=bone_name)
+                elif pbone.rotation_mode == 'AXIS_ANGLE':
+                    pbone.keyframe_insert(data_path='rotation_axis_angle', frame=current_frame, group=bone_name)
+                else:
+                    pbone.keyframe_insert(data_path='rotation_euler', frame=current_frame, group=bone_name)
+
+            if channels['scale']:
+                pbone.keyframe_insert(data_path='scale', frame=current_frame, group=bone_name)
+
     except Exception as e:
         print(f"Tweenkis Error in smart key insert: {e}")
 
@@ -211,6 +242,54 @@ def apply_pose_data(armature_obj, pose_data):
         print(f"Tweenkis Error applying pose data: {e}")
 
 
+def preview_tween_live(context):
+    """
+    Apply tween at the current tweenkis_preview_factor WITHOUT inserting any keyframe.
+    Called from the property update callback so the user sees a live pose as they drag.
+    """
+    try:
+        scene = context.scene
+        obj   = context.active_object
+        if not (obj and obj.type == 'ARMATURE' and context.mode == 'POSE'):
+            return
+        selected_bones = [b.name for b in (context.selected_pose_bones or [])]
+        if not selected_bones:
+            return
+
+        factor        = scene.tweenkis_preview_factor / 100.0
+        current_frame = scene.frame_current
+
+        prev_frame, next_frame = find_keyframes(obj, selected_bones, current_frame)
+        if prev_frame is None or next_frame is None:
+            return
+
+        prev_pose = get_pose_data(obj, selected_bones, prev_frame)
+        next_pose = get_pose_data(obj, selected_bones, next_frame)
+
+        result_pose = {}
+        for bone_name in selected_bones:
+            if bone_name in prev_pose and bone_name in next_pose:
+                p = prev_pose[bone_name]
+                n = next_pose[bone_name]
+                result_pose[bone_name] = {
+                    'location':      unclamped_lerp(p['location'], n['location'], factor),
+                    'rotation':      unclamped_slerp(p['rotation'], n['rotation'], factor),
+                    'scale':         unclamped_lerp(p['scale'],    n['scale'],    factor),
+                    'rotation_mode': p['rotation_mode'],
+                }
+
+        apply_pose_data(obj, result_pose)
+
+        # Nudge the viewport to redraw without triggering a depsgraph flush
+        for area in context.screen.areas if context.screen else []:
+            if area.type == 'VIEW_3D':
+                area.tag_redraw()
+                break
+
+    except Exception as e:
+        print(f"Tweenkis Preview Error: {e}")
+
+
 def get_fcurve_data(armature_obj, bone_names, current_frame):
     """Get F-curve data for specified bones (compatibility function for curve tools)"""
     try:
@@ -218,12 +297,13 @@ def get_fcurve_data(armature_obj, bone_names, current_frame):
         
         if not armature_obj.animation_data or not armature_obj.animation_data.action:
             return fcurve_data
-            
-        action = armature_obj.animation_data.action
-        
+
+        action   = armature_obj.animation_data.action
+        all_fcs  = get_action_fcurves(action, armature_obj.animation_data)
+
         for bone_name in bone_names:
             bone_fcurves = []
-            for fcurve in action.fcurves:
+            for fcurve in all_fcs:
                 if f'pose.bones["{bone_name}"]' in fcurve.data_path:
                     bone_fcurves.append(fcurve)
             
@@ -353,6 +433,56 @@ class TWEENKIS_OT_ApplyTween(bpy.types.Operator):
             return {'CANCELLED'}
 
 
+class TWEENKIS_OT_PushPull(bpy.types.Operator):
+    """Push/Pull pose: Exaggerate (Push > 1.0) or flatten (Pull < 1.0) pose relative to neighbor keyframes"""
+
+    bl_idname = "tweenkis.push_pull"
+    bl_label = "Push/Pull"
+    bl_description = "Exaggerate or flatten pose relative to surrounding keyframes"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return (context.mode == 'POSE' and
+                context.active_object and
+                context.active_object.type == 'ARMATURE' and
+                context.selected_pose_bones)
+
+    def execute(self, context):
+        try:
+            from .utils_math import calculate_push_pull
+
+            scene = context.scene
+            armature_obj = context.active_object
+            selected_bones = [bone.name for bone in context.selected_pose_bones]
+            current_frame = scene.frame_current
+            factor = scene.tweenkis_push_pull
+
+            # Find surrounding keyframes
+            prev_frame, next_frame = find_keyframes(armature_obj, selected_bones, current_frame)
+
+            if prev_frame is None or next_frame is None:
+                self.report({'WARNING'}, "Tweenkis: Need keyframes before and after current frame for Push/Pull")
+                return {'CANCELLED'}
+
+            current_pose = get_pose_data(armature_obj, selected_bones, current_frame)
+            prev_pose    = get_pose_data(armature_obj, selected_bones, prev_frame)
+            next_pose    = get_pose_data(armature_obj, selected_bones, next_frame)
+
+            result_pose = calculate_push_pull(current_pose, prev_pose, next_pose, factor)
+
+            apply_pose_data(armature_obj, result_pose)
+            smart_key_insert(armature_obj, selected_bones)
+
+            direction = "push" if factor > 1.0 else "pull"
+            self.report({'INFO'}, f"Tweenkis: Push/Pull {factor:.2f}x applied ({direction})")
+            return {'FINISHED'}
+
+        except Exception as e:
+            self.report({'ERROR'}, f"Tweenkis: {e}")
+            return {'CANCELLED'}
+
+
 # Quick access operators for common percentages
 class TWEENKIS_OT_Tween25(bpy.types.Operator):
     """Apply 25% tween"""
@@ -403,6 +533,7 @@ def register():
     """Register tween operators"""
     try:
         bpy.utils.register_class(TWEENKIS_OT_ApplyTween)
+        bpy.utils.register_class(TWEENKIS_OT_PushPull)
         bpy.utils.register_class(TWEENKIS_OT_Tween25)
         bpy.utils.register_class(TWEENKIS_OT_Tween50)
         bpy.utils.register_class(TWEENKIS_OT_Tween75)
@@ -416,6 +547,7 @@ def unregister():
         bpy.utils.unregister_class(TWEENKIS_OT_Tween75)
         bpy.utils.unregister_class(TWEENKIS_OT_Tween50)
         bpy.utils.unregister_class(TWEENKIS_OT_Tween25)
+        bpy.utils.unregister_class(TWEENKIS_OT_PushPull)
         bpy.utils.unregister_class(TWEENKIS_OT_ApplyTween)
     except Exception as e:
         print(f"Tweenkis Tween Operators Unregistration Error: {e}")

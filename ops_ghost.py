@@ -42,66 +42,83 @@ class GhostManager:
     
     @classmethod
     def create_bone_ghost(cls, armature_obj, target_frame, ghost_color, alpha):
-        """Create a ghost of an armature by duplicating and baking pose"""
-        # Store current frame
+        """Create a ghost of an armature at a specific frame.
+
+        Uses zero Blender operators — reads evaluated bone transforms directly
+        from the depsgraph and writes them via pure Python.  This avoids all
+        mode-switching crashes that plagued the previous operator-based approach
+        (visual_transform_apply / constraints_clear / object.mode_set called
+        while already in Pose mode would crash Blender 5.x).
+        """
         scene = bpy.context.scene
         original_frame = scene.frame_current
-        
+
         try:
-            # Set to target frame
+            # ── 1. Evaluate the rig at the target frame ──────────────────────
             scene.frame_set(target_frame)
-            
-            # Duplicate armature
-            ghost_obj = armature_obj.copy()
-            ghost_obj.data = armature_obj.data.copy()  # Make single-user
+
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            eval_obj  = armature_obj.evaluated_get(depsgraph)
+
+            # Snapshot every bone's local transform from the evaluated result.
+            # For FK bones this is the animation value; for IK/constrained bones
+            # this is the solved pose — exactly what we want frozen in the ghost.
+            bone_transforms = {}
+            for pb in eval_obj.pose.bones:
+                bone_transforms[pb.name] = {
+                    'rotation_mode':       pb.rotation_mode,
+                    'location':            pb.location.copy(),
+                    'rotation_euler':      pb.rotation_euler.copy(),
+                    'rotation_quaternion': pb.rotation_quaternion.copy(),
+                    'scale':               pb.scale.copy(),
+                }
+
+            # ── 2. Build the ghost object (no mode changes needed) ───────────
+            ghost_obj      = armature_obj.copy()
+            ghost_obj.data = armature_obj.data.copy()   # make single-user
             ghost_obj.name = f"Ghost_{armature_obj.name}_f{target_frame}"
-            
-            # Link to ghost collection
+
             collection = cls.ensure_ghost_collection()
             collection.objects.link(ghost_obj)
-            
-            # Make sure object is selected and active for pose operations
-            bpy.context.view_layer.objects.active = ghost_obj
-            ghost_obj.select_set(True)
-            
-            # Switch to pose mode and bake transforms
-            if bpy.context.mode != 'POSE':
-                bpy.ops.object.mode_set(mode='POSE')
-            
-            # Select all pose bones
-            bpy.ops.pose.select_all(action='SELECT')
-            
-            # Apply visual transforms (bakes IK/constraints into raw transforms)
-            bpy.ops.pose.visual_transform_apply()
-            
-            # Clear all constraints to prevent snapping back
-            bpy.ops.pose.constraints_clear()
-            
-            # Switch back to object mode
-            bpy.ops.object.mode_set(mode='OBJECT')
-            
-            # Clear animation data to freeze the pose
+
+            # ── 3. Clear animation so the frozen pose won't be overwritten ───
             if ghost_obj.animation_data:
                 ghost_obj.animation_data_clear()
-            
-            # Apply ghost material to bones
+
+            # ── 4. Write the snapshotted transforms onto the ghost bones ──────
+            # (Pure Python — no operator calls, no mode switching, no crashes)
+            for bone_name, t in bone_transforms.items():
+                pb = ghost_obj.pose.bones.get(bone_name)
+                if pb is None:
+                    continue
+                pb.rotation_mode = t['rotation_mode']
+                if t['rotation_mode'] == 'QUATERNION':
+                    pb.rotation_quaternion = t['rotation_quaternion']
+                elif t['rotation_mode'] != 'AXIS_ANGLE':
+                    pb.rotation_euler = t['rotation_euler']
+                pb.location = t['location']
+                pb.scale    = t['scale']
+
+            # ── 5. Remove constraints via Python (no operator needed) ─────────
+            for pb in ghost_obj.pose.bones:
+                for constraint in list(pb.constraints):
+                    pb.constraints.remove(constraint)
+
+            # ── 6. Visual styling ─────────────────────────────────────────────
             cls.apply_bone_ghost_material(ghost_obj, ghost_color, alpha)
-            
-            # Set object properties
             ghost_obj.display_type = 'WIRE'
             ghost_obj.show_in_front = True
-            ghost_obj.hide_select = True
-            
+            ghost_obj.hide_select   = True
+
             return ghost_obj
-            
+
         except Exception as e:
-            print(f"Tweenkis Ghost: Error creating bone ghost - {e}")
+            print(f"Tweenkis Ghost: Error creating bone ghost at frame {target_frame} - {e}")
+            import traceback; traceback.print_exc()
             return None
         finally:
-            # Restore original frame and selection
+            # Always restore the original frame
             scene.frame_set(original_frame)
-            bpy.context.view_layer.objects.active = armature_obj
-            armature_obj.select_set(True)
     
     @classmethod
     def create_mesh_ghost(cls, mesh_obj, target_frame, ghost_color, alpha):
@@ -114,16 +131,20 @@ class GhostManager:
             # Set to target frame
             scene.frame_set(target_frame)
             
-            # Get evaluated (deformed) mesh
+            # Get evaluated (deformed) mesh.
+            # In Blender 5.x, evaluated data-blocks cannot be used directly to
+            # create objects in the main database — copy() makes a standalone block.
             depsgraph = bpy.context.evaluated_depsgraph_get()
-            eval_obj = mesh_obj.evaluated_get(depsgraph)
-            mesh_data = eval_obj.to_mesh()
-            
+            eval_obj  = mesh_obj.evaluated_get(depsgraph)
+            eval_mesh = eval_obj.to_mesh()
+            mesh_data = eval_mesh.copy()   # promote evaluated → main-database mesh
+            eval_obj.to_mesh_clear()       # release the temporary evaluated mesh
+
             # Check vertex count for optimization
             vertex_count = len(mesh_data.vertices)
             needs_decimation = vertex_count > 25000
-            
-            # Create new object from mesh data
+
+            # Create new object from the copied mesh data
             ghost_name = f"Ghost_{mesh_obj.name}_f{target_frame}"
             ghost_obj = bpy.data.objects.new(ghost_name, mesh_data)
             
@@ -168,26 +189,35 @@ class GhostManager:
     
     @classmethod
     def apply_bone_ghost_material(cls, armature_obj, color, alpha):
-        """Apply ghost visualization to armature bones"""
+        """Apply ghost visualization to armature bones.
+
+        Blender 4.0 removed bone_groups entirely — bones now have individual .color properties.
+        We use a version check to stay compatible with both 3.x and 4.x.
+        """
         # Set armature display properties
         armature_obj.display_type = 'WIRE'
         armature_obj.data.display_type = 'WIRE'
-        
-        # Set color through armature properties
-        if armature_obj.data.bones:
-            # Create a custom bone group if needed
+
+        if not armature_obj.data.bones:
+            return
+
+        # Blender 4.0+ — per-bone color API (bone_groups removed)
+        if hasattr(armature_obj.pose.bones[0], 'color'):
+            for pose_bone in armature_obj.pose.bones:
+                pose_bone.color.palette = 'CUSTOM'
+                pose_bone.color.custom.normal  = color[:3]
+                pose_bone.color.custom.select  = color[:3]
+                pose_bone.color.custom.active  = color[:3]
+        else:
+            # Blender 3.x fallback — bone group color system
             if not armature_obj.pose.bone_groups:
                 bone_group = armature_obj.pose.bone_groups.new(name="Ghost_Group")
             else:
                 bone_group = armature_obj.pose.bone_groups[0]
-            
-            # Set bone group color
             bone_group.color_set = 'CUSTOM'
-            bone_group.colors.normal = (*color[:3], alpha)
-            bone_group.colors.select = (*color[:3], alpha)
-            bone_group.colors.active = (*color[:3], alpha)
-            
-            # Assign all pose bones to this group
+            bone_group.colors.normal = color[:3]
+            bone_group.colors.select = color[:3]
+            bone_group.colors.active = color[:3]
             for pose_bone in armature_obj.pose.bones:
                 pose_bone.bone_group = bone_group
     
@@ -229,9 +259,15 @@ class GhostManager:
             # Connect nodes
             material.node_tree.links.new(principled.outputs['BSDF'], output.inputs['Surface'])
             
-            # Set blend mode for transparency
-            material.blend_method = 'BLEND'
-            material.show_transparent_back = False
+            # Set blend mode for transparency (API changed in Blender 4.2)
+            if hasattr(material, 'surface_render_method'):
+                # Blender 4.2+ — blend_method was removed
+                material.surface_render_method = 'BLENDED'
+            elif hasattr(material, 'blend_method'):
+                # Blender 4.0-4.1
+                material.blend_method = 'BLEND'
+            if hasattr(material, 'show_transparent_back'):
+                material.show_transparent_back = False
         
         return material
 
@@ -257,51 +293,55 @@ class TWEENKIS_OT_CreateGhosts(bpy.types.Operator):
             
             # Get ghost settings
             ghost_mode = scene.tweenkis_ghost_mode
-            steps = scene.tweenkis_ghost_steps
+            steps     = scene.tweenkis_ghost_steps
             step_size = scene.tweenkis_ghost_step_size
-            
-            # Validate mode and object type
+
+            # In MESH mode, if an armature is active (animator's normal workflow),
+            # automatically find the skinned mesh children instead of requiring
+            # the user to manually select the mesh object.
+            mesh_targets = []
+            if ghost_mode == 'MESH':
+                if active_obj.type == 'MESH':
+                    mesh_targets = [active_obj]
+                elif active_obj.type == 'ARMATURE':
+                    # Find all mesh objects that use this armature via an Armature modifier
+                    for obj in scene.objects:
+                        if obj.type == 'MESH':
+                            for mod in obj.modifiers:
+                                if mod.type == 'ARMATURE' and mod.object == active_obj:
+                                    mesh_targets.append(obj)
+                                    break
+                    if not mesh_targets:
+                        self.report({'WARNING'}, "Tweenkis: No skinned mesh found attached to this armature")
+                        return {'CANCELLED'}
+                else:
+                    self.report({'WARNING'}, "Tweenkis: Please select an Armature or Mesh for Mesh Mode")
+                    return {'CANCELLED'}
+
             if ghost_mode == 'BONES' and active_obj.type != 'ARMATURE':
-                self.report({'WARNING'}, "Tweenkis: Please select an Armature for Bones Mode, or switch to Mesh Mode")
+                self.report({'WARNING'}, "Tweenkis: Please select an Armature for Bones Mode")
                 return {'CANCELLED'}
-            
-            if ghost_mode == 'MESH' and active_obj.type != 'MESH':
-                self.report({'WARNING'}, "Tweenkis: Please select a Mesh for Mesh Mode, or switch to Bones Mode")
-                return {'CANCELLED'}
-            
+
             # Clear existing ghosts to prevent duplicates
             GhostManager.clear_ghosts()
-            
-            # Create future ghosts (red)
-            future_color = (1.0, 0.2, 0.2)  # Red
-            for i in range(1, steps + 1):
-                target_frame = current_frame + (i * step_size)
-                if target_frame > scene.frame_end:
-                    break
-                
-                alpha = 1.0 - (i / (steps + 1))  # Fade with distance
-                
-                if ghost_mode == 'BONES':
-                    GhostManager.create_bone_ghost(active_obj, target_frame, future_color, alpha)
-                else:
-                    GhostManager.create_mesh_ghost(active_obj, target_frame, future_color, alpha)
-            
-            # Create past ghosts (blue)
-            past_color = (0.2, 0.2, 1.0)  # Blue
-            for i in range(1, steps + 1):
-                target_frame = current_frame - (i * step_size)
-                if target_frame < scene.frame_start:
-                    break
-                
-                alpha = 1.0 - (i / (steps + 1))  # Fade with distance
-                
-                if ghost_mode == 'BONES':
-                    GhostManager.create_bone_ghost(active_obj, target_frame, past_color, alpha)
-                else:
-                    GhostManager.create_mesh_ghost(active_obj, target_frame, past_color, alpha)
-            
+
+            future_color = (1.0, 0.2, 0.2)  # Red — future frames
+            past_color   = (0.2, 0.2, 1.0)  # Blue — past frames
+
+            for color, sign in [(future_color, 1), (past_color, -1)]:
+                for i in range(1, steps + 1):
+                    target_frame = current_frame + sign * (i * step_size)
+                    if target_frame > scene.frame_end or target_frame < scene.frame_start:
+                        break
+                    alpha = 1.0 - (i / (steps + 1))
+                    if ghost_mode == 'BONES':
+                        GhostManager.create_bone_ghost(active_obj, target_frame, color, alpha)
+                    else:
+                        for mesh_obj in mesh_targets:
+                            GhostManager.create_mesh_ghost(mesh_obj, target_frame, color, alpha)
+
             ghost_count = len(GhostManager.ensure_ghost_collection().objects)
-            mode_name = "Bones" if ghost_mode == 'BONES' else "Mesh"
+            mode_name   = "Bones" if ghost_mode == 'BONES' else "Mesh"
             self.report({'INFO'}, f"Tweenkis: Created {ghost_count} {mode_name} ghosts")
             
             return {'FINISHED'}
@@ -355,11 +395,72 @@ class TWEENKIS_OT_UpdateGhosts(bpy.types.Operator):
         return bpy.ops.tweenkis.create_ghosts()
 
 
+# ---------------------------------------------------------------------------
+# Ghost auto-update handler (frame_change_post)
+# ---------------------------------------------------------------------------
+
+def _ghost_frame_change_handler(scene, depsgraph=None):
+    """
+    Schedule a ghost re-creation whenever the frame changes.
+
+    IMPORTANT: bpy.ops must NOT be called directly inside a frame_change_post
+    handler — Blender's operator context is invalid at that point and calling
+    operators from a handler crashes Blender.  Instead we register a
+    zero-delay timer so the actual work runs back in the main event loop
+    where operators have a proper context.
+    """
+    try:
+        if not getattr(scene, 'tweenkis_ghost_update_on_release', False):
+            return
+
+        # Only act when there is already a ghost collection to update
+        if not bpy.data.collections.get(GhostManager.COLLECTION_NAME):
+            return
+
+        ctx = bpy.context
+        # Must be in Pose Mode with an active armature
+        if not (ctx.active_object and
+                ctx.active_object.type == 'ARMATURE' and
+                ctx.mode == 'POSE'):
+            return
+
+        # Defer to a timer — runs in the main loop with a valid operator context
+        def _do_ghost_update():
+            try:
+                if (bpy.context.active_object and
+                        bpy.context.active_object.type == 'ARMATURE' and
+                        bpy.context.mode == 'POSE'):
+                    bpy.ops.tweenkis.create_ghosts()
+            except Exception as e:
+                print(f"Tweenkis Ghost Auto-Update (timer): {e}")
+            return None  # returning None cancels the timer (don't repeat)
+
+        # Only register if not already pending
+        if not bpy.app.timers.is_registered(_do_ghost_update):
+            bpy.app.timers.register(_do_ghost_update, first_interval=0.0)
+
+    except Exception as e:
+        print(f"Tweenkis Ghost Auto-Update Error: {e}")
+
+
+def _ghost_update_on_release_changed(self, context):
+    """
+    Property update callback: register or unregister the frame-change handler
+    whenever the 'Update on Release' checkbox is toggled.
+    """
+    if self.tweenkis_ghost_update_on_release:
+        if _ghost_frame_change_handler not in bpy.app.handlers.frame_change_post:
+            bpy.app.handlers.frame_change_post.append(_ghost_frame_change_handler)
+    else:
+        if _ghost_frame_change_handler in bpy.app.handlers.frame_change_post:
+            bpy.app.handlers.frame_change_post.remove(_ghost_frame_change_handler)
+
+
 def register():
     """Register ghost operators and properties"""
     try:
         bpy.utils.register_class(TWEENKIS_OT_CreateGhosts)
-        bpy.utils.register_class(TWEENKIS_OT_ClearGhosts) 
+        bpy.utils.register_class(TWEENKIS_OT_ClearGhosts)
         bpy.utils.register_class(TWEENKIS_OT_UpdateGhosts)
         
         # Add scene properties
@@ -390,9 +491,10 @@ def register():
         )
         
         bpy.types.Scene.tweenkis_ghost_update_on_release = bpy.props.BoolProperty(
-            name="Update Only on Release",
-            description="Only update ghosts when playback stops (performance mode)",
-            default=False
+            name="Auto-Update Ghosts",
+            description="Automatically recreate ghosts on every frame change (scrubbing, playback)",
+            default=False,
+            update=_ghost_update_on_release_changed,
         )
         
     except Exception as e:
@@ -402,10 +504,14 @@ def register():
 def unregister():
     """Unregister ghost operators and properties"""
     try:
+        # Always remove the frame-change handler on unregister
+        if _ghost_frame_change_handler in bpy.app.handlers.frame_change_post:
+            bpy.app.handlers.frame_change_post.remove(_ghost_frame_change_handler)
+
         bpy.utils.unregister_class(TWEENKIS_OT_UpdateGhosts)
         bpy.utils.unregister_class(TWEENKIS_OT_ClearGhosts)
         bpy.utils.unregister_class(TWEENKIS_OT_CreateGhosts)
-        
+
         # Remove scene properties
         del bpy.types.Scene.tweenkis_ghost_mode
         del bpy.types.Scene.tweenkis_ghost_steps
