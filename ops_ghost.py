@@ -44,34 +44,31 @@ class GhostManager:
     def create_bone_ghost(cls, armature_obj, target_frame, ghost_color, alpha):
         """Create a ghost of an armature at a specific frame.
 
-        Uses zero Blender operators — reads evaluated bone transforms directly
-        from the depsgraph and writes them via pure Python.  This avoids all
-        mode-switching crashes that plagued the previous operator-based approach
-        (visual_transform_apply / constraints_clear / object.mode_set called
-        while already in Pose mode would crash Blender 5.x).
+        Uses zero Blender operators — reads the evaluated SOLVED pose directly
+        from the depsgraph and replays it on a constraint-free copy via pure
+        Python.  This avoids all mode-switching crashes that plagued the older
+        operator-based approach (visual_transform_apply / object.mode_set called
+        while in Pose mode would crash Blender 5.x).
+
+        Correctness note: we snapshot ``pose_bone.matrix`` (the final transform
+        AFTER constraints/IK are solved, in armature object space) — NOT the raw
+        ``location``/``rotation`` channel values.  For FK bones the two agree, but
+        for IK / constrained bones only ``matrix`` reflects the visible pose.  The
+        matrices are replayed parent-before-child with a depsgraph update per
+        hierarchy level so each child reads its parent's already-posed transform.
         """
         scene = bpy.context.scene
         original_frame = scene.frame_current
 
         try:
-            # ── 1. Evaluate the rig at the target frame ──────────────────────
+            # ── 1. Evaluate the rig at the target frame; snapshot solved pose ─
             scene.frame_set(target_frame)
 
             depsgraph = bpy.context.evaluated_depsgraph_get()
             eval_obj  = armature_obj.evaluated_get(depsgraph)
 
-            # Snapshot every bone's local transform from the evaluated result.
-            # For FK bones this is the animation value; for IK/constrained bones
-            # this is the solved pose — exactly what we want frozen in the ghost.
-            bone_transforms = {}
-            for pb in eval_obj.pose.bones:
-                bone_transforms[pb.name] = {
-                    'rotation_mode':       pb.rotation_mode,
-                    'location':            pb.location.copy(),
-                    'rotation_euler':      pb.rotation_euler.copy(),
-                    'rotation_quaternion': pb.rotation_quaternion.copy(),
-                    'scale':               pb.scale.copy(),
-                }
+            # Final, constraint/IK-solved transform in armature space per bone.
+            solved = {pb.name: pb.matrix.copy() for pb in eval_obj.pose.bones}
 
             # ── 2. Build the ghost object (no mode changes needed) ───────────
             ghost_obj      = armature_obj.copy()
@@ -81,30 +78,38 @@ class GhostManager:
             collection = cls.ensure_ghost_collection()
             collection.objects.link(ghost_obj)
 
-            # ── 3. Clear animation so the frozen pose won't be overwritten ───
+            # ── 3. Freeze: drop animation + constraints so the pose stays put ─
             if ghost_obj.animation_data:
                 ghost_obj.animation_data_clear()
-
-            # ── 4. Write the snapshotted transforms onto the ghost bones ──────
-            # (Pure Python — no operator calls, no mode switching, no crashes)
-            for bone_name, t in bone_transforms.items():
-                pb = ghost_obj.pose.bones.get(bone_name)
-                if pb is None:
-                    continue
-                pb.rotation_mode = t['rotation_mode']
-                if t['rotation_mode'] == 'QUATERNION':
-                    pb.rotation_quaternion = t['rotation_quaternion']
-                elif t['rotation_mode'] != 'AXIS_ANGLE':
-                    pb.rotation_euler = t['rotation_euler']
-                pb.location = t['location']
-                pb.scale    = t['scale']
-
-            # ── 5. Remove constraints via Python (no operator needed) ─────────
             for pb in ghost_obj.pose.bones:
                 for constraint in list(pb.constraints):
                     pb.constraints.remove(constraint)
 
-            # ── 6. Visual styling ─────────────────────────────────────────────
+            # ── 4. Replay the solved pose via matrices, parent-before-child ───
+            # Setting pose_bone.matrix computes matrix_basis from the bone's
+            # CURRENT parent matrix, so parents must be posed first.  Group bones
+            # by hierarchy depth and update the depsgraph once per level (cheap:
+            # a handful of levels) so each child sees its updated parent.
+            view_layer = bpy.context.view_layer
+
+            def _depth(pb):
+                d, p = 0, pb.parent
+                while p is not None:
+                    d, p = d + 1, p.parent
+                return d
+
+            bones_by_depth = {}
+            for pb in ghost_obj.pose.bones:
+                bones_by_depth.setdefault(_depth(pb), []).append(pb)
+
+            for depth in sorted(bones_by_depth):
+                for pb in bones_by_depth[depth]:
+                    m = solved.get(pb.name)
+                    if m is not None:
+                        pb.matrix = m
+                view_layer.update()   # propagate this level before posing children
+
+            # ── 5. Visual styling ─────────────────────────────────────────────
             cls.apply_bone_ghost_material(ghost_obj, ghost_color, alpha)
             ghost_obj.display_type = 'WIRE'
             ghost_obj.show_in_front = True
@@ -179,13 +184,16 @@ class GhostManager:
     
     @classmethod
     def apply_decimation(cls, obj, ratio):
-        """Apply decimate modifier to reduce polygon count"""
+        """Add a decimate modifier to reduce displayed polygon count.
+
+        We deliberately do NOT call bpy.ops.object.modifier_apply: that operator
+        requires Object Mode and a valid active-object context, and ghosts are
+        normally created while the animator is in Pose Mode — applying would fail
+        its poll there.  Ghosts are throwaway display objects, so leaving the
+        modifier live is both correct and cheaper (no mesh rebuild).
+        """
         decimate_mod = obj.modifiers.new("Ghost_Decimate", 'DECIMATE')
         decimate_mod.ratio = ratio
-        
-        # Apply the modifier
-        bpy.context.view_layer.objects.active = obj
-        bpy.ops.object.modifier_apply(modifier=decimate_mod.name)
     
     @classmethod
     def apply_bone_ghost_material(cls, armature_obj, color, alpha):

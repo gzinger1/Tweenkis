@@ -224,18 +224,24 @@ def apply_pose_data(armature_obj, pose_data):
             if bone_name in armature_obj.pose.bones:
                 pbone = armature_obj.pose.bones[bone_name]
                 pbone.location = data['location']
-                
-                # Handle rotation based on original rotation mode
-                if data['rotation_mode'] == 'QUATERNION':
-                    pbone.rotation_quaternion = data['rotation']
-                elif data['rotation_mode'] == 'AXIS_ANGLE':
-                    # Convert quaternion back to axis-angle
-                    axis, angle = data['rotation'].to_axis_angle()
+
+                # Rotation may arrive as a Quaternion (the get_pose_data convention)
+                # OR as a raw Euler (time_offset's fcurve-evaluated fallback path).
+                # Handle both so callers don't have to normalise first.
+                rot  = data['rotation']
+                mode = data['rotation_mode']
+                is_quat = hasattr(rot, 'to_axis_angle')   # True for Quaternion, False for Euler
+
+                if mode == 'QUATERNION':
+                    pbone.rotation_quaternion = rot if is_quat else rot.to_quaternion()
+                elif mode == 'AXIS_ANGLE':
+                    q = rot if is_quat else rot.to_quaternion()
+                    axis, angle = q.to_axis_angle()
                     pbone.rotation_axis_angle = (angle, axis.x, axis.y, axis.z)
                 else:
-                    # Convert quaternion back to euler
-                    pbone.rotation_euler = data['rotation'].to_euler(data['rotation_mode'])
-                    
+                    # Euler modes
+                    pbone.rotation_euler = rot.to_euler(mode) if is_quat else rot
+
                 pbone.scale = data['scale']
                 
     except Exception as e:

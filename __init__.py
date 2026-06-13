@@ -54,17 +54,6 @@ def register():
         ui.register()
         
         # Register scene properties with future-proof property definitions
-        bpy.types.Scene.tweenkis_overshoot = bpy.props.FloatProperty(
-            name="Overshoot",
-            description="Tween factor - supports overshoot (>100%) and anticipation (<0%)",
-            default=50.0,
-            min=-200.0,
-            max=200.0,
-            soft_min=-50.0,
-            soft_max=150.0,
-            subtype='PERCENTAGE'
-        )
-        
         bpy.types.Scene.tweenkis_preview_factor = bpy.props.FloatProperty(
             name="Preview Factor",
             description="Live preview tween factor (0-100%) — drag to preview pose without committing a keyframe",
@@ -132,7 +121,6 @@ def unregister():
         ops_tween.unregister()
         
         # Remove scene properties
-        del bpy.types.Scene.tweenkis_overshoot
         del bpy.types.Scene.tweenkis_preview_factor
         del bpy.types.Scene.tweenkis_push_pull
         # tweenkis_smart_offset_active is deleted in ops_smart_offset.unregister()

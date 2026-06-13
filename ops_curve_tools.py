@@ -9,7 +9,8 @@ from mathutils import Vector, Quaternion
 
 from .ops_tween import (
     find_keyframes, get_pose_data, apply_pose_data,
-    get_fcurve_data, get_selected_keyframes, smart_key_insert
+    get_fcurve_data, get_selected_keyframes, smart_key_insert,
+    get_action_fcurves
 )
 
 
@@ -615,7 +616,7 @@ class TWEENKIS_OT_TimeOffset(bpy.types.Operator):
                         # Evaluate at source frame for each transform component
                         if armature_obj.animation_data and armature_obj.animation_data.action:
                             action = armature_obj.animation_data.action
-                            for fcurve in action.fcurves:
+                            for fcurve in get_action_fcurves(action, armature_obj.animation_data):
                                 if f'pose.bones["{bone_name}"]' in fcurve.data_path:
                                     offset_value = fcurve.evaluate(source_frame)
                                     

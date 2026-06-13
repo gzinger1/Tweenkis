@@ -33,7 +33,7 @@ Professional animation tools for Blender, built for animators coming from Maya (
 4. Enable **"Tweenkis"** in the add-ons list
 5. Open the sidebar in the 3D Viewport with **N**, then click the **Tweenkis** tab
 
-*Requires Blender 4.0 or later. Fully tested on Blender 5.1.*
+*Requires Blender 4.0 or later. Includes compatibility paths for the Blender 5.x layered-action system.*
 
 ---
 
