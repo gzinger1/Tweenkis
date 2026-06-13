@@ -4,7 +4,7 @@
 - **Session focus:** Begin the road to a public release. Stabilization sprint + first correctness fixes.
 - **Decision locked this session:** Target = **public release** (extensions.blender.org). Playblast → **native stamp**. IK ghosts → **fix properly**.
 - **Builds on:** [2026-06-13_initial-audit.md](2026-06-13_initial-audit.md)
-- **Status:** All changes in working tree, **not committed yet**. Syntax-verified (`py_compile`), **NOT yet runtime-verified inside Blender.**
+- **Status:** ✅ Verified headless (Blender 5.0 + 5.1, 14/14), **committed `06c5c78`** and **pushed to `origin/main`** (github.com/gzinger1/Tweenkis). Reinstalled into both Blender versions via symlink.
 
 ---
 
@@ -78,6 +78,16 @@ Both confirmed gone: re-run shows 0 occurrences of either error signature.
   (separate Apr-15 copy, not a symlink). It does NOT have these fixes. To use the
   fixes interactively, reinstall from the working tree (or symlink it). This is also
   why tests MUST use `--factory-startup`.
+
+## Closeout (commit + push + reinstall)
+
+- **Committed:** `06c5c78` — "fix: IK-aware ghosts, 5.x playblast/Time Offset, + headless test harness". On `main` (the repo's solo-dev workflow; all history is direct-to-main).
+- **Pushed:** `9e31319..06c5c78  main -> main` to `origin` (https://github.com/gzinger1/Tweenkis.git).
+- **Reinstalled into Blender** via symlink so edits stay live (no more stale copies):
+  - `~/Library/Application Support/Blender/5.1/scripts/addons/Tweenkis` → working tree (replaced the stale Apr-15 copy).
+  - `~/Library/Application Support/Blender/5.0/scripts/addons/Tweenkis` → working tree (replaced a broken link to a nonexistent `personalprojects/Tweenkis`).
+  - Confirmed in a normal (non-factory-startup) launch: all 6 operators register.
+- **Gotcha for future sessions:** `hasattr(bpy.types, 'TWEENKIS_OT_*')` is an unreliable registration probe on Blender 5.x — use `'<op>' in dir(bpy.ops.tweenkis)` instead. Also cleared two stale Apr-2 `.git/*.lock` files (leftover from a crashed git process).
 
 ## Still open for release (next sessions)
 
