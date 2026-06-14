@@ -16,9 +16,21 @@ from . import ui, ops_tween, ops_smart_offset, ops_curve_tools, ops_smart_trail,
 
 
 def _preview_tween_update(self, context):
-    """Property update callback: apply live tween preview without keyframing."""
+    """Property update callback: apply the live tween and commit it as a key."""
     from .ops_tween import preview_tween_live
     preview_tween_live(context)
+
+
+def _smooth_live_update(self, context):
+    """Slider callback: live-smooth current-frame keys from a clean baseline."""
+    from .ops_curve_tools import smooth_live
+    smooth_live(context)
+
+
+def _noise_live_update(self, context):
+    """Slider callback: live wave/noise on current-frame keys from a baseline."""
+    from .ops_curve_tools import noise_live
+    noise_live(context)
 
 # Blender version compatibility check
 def check_blender_version():
@@ -55,8 +67,8 @@ def register():
         
         # Register scene properties with future-proof property definitions
         bpy.types.Scene.tweenkis_preview_factor = bpy.props.FloatProperty(
-            name="Preview Factor",
-            description="Live preview tween factor (0-100%) — drag to preview pose without committing a keyframe",
+            name="Tween",
+            description="Tween factor (0-100%) — drag to scrub between the neighbor keys; release or type a value to commit it as a keyframe",
             default=50.0,
             min=0.0,
             max=100.0,
@@ -85,21 +97,46 @@ def register():
             max=50
         )
         
-        # Additional tool properties
+        # Curve-tool live sliders — drag to apply on the current-frame key(s);
+        # they rest at a neutral value (no effect) and recompute from a clean
+        # baseline so dragging never stacks the effect on itself.
         bpy.types.Scene.tweenkis_smooth_factor = bpy.props.FloatProperty(
-            name="Smooth Factor",
-            description="Smoothing strength",
-            default=0.5,
+            name="Smooth",
+            description="Smoothing strength — drag to blend the current key toward the midpoint of its neighbors",
+            default=0.0,
             min=0.0,
-            max=1.0
+            max=1.0,
+            update=_smooth_live_update,
         )
-        
-        bpy.types.Scene.tweenkis_noise_strength = bpy.props.FloatProperty(
-            name="Noise Strength",
-            description="Noise intensity",
-            default=0.1,
+
+        bpy.types.Scene.tweenkis_noise_mode = bpy.props.EnumProperty(
+            name="Noise Mode",
+            description="Wave (sine) or random Noise",
+            items=[
+                ('NOISE', 'Noise', 'Random deterministic noise'),
+                ('WAVE',  'Wave',  'Sine wave pattern'),
+            ],
+            default='NOISE',
+            update=_noise_live_update,
+        )
+
+        bpy.types.Scene.tweenkis_noise_amplitude = bpy.props.FloatProperty(
+            name="Amplitude",
+            description="Noise/wave amount — drag to control the strength of the variation",
+            default=0.0,
             min=0.0,
-            max=2.0
+            max=2.0,
+            soft_max=1.0,
+            update=_noise_live_update,
+        )
+
+        bpy.types.Scene.tweenkis_noise_frequency = bpy.props.FloatProperty(
+            name="Frequency",
+            description="Wave frequency (WAVE mode) — higher = shorter wavelength",
+            default=0.5,
+            min=0.01,
+            max=5.0,
+            update=_noise_live_update,
         )
         
     except Exception as e:
@@ -126,19 +163,21 @@ def unregister():
         # tweenkis_smart_offset_active is deleted in ops_smart_offset.unregister()
         del bpy.types.Scene.tweenkis_offset_range
         del bpy.types.Scene.tweenkis_smooth_factor
-        del bpy.types.Scene.tweenkis_noise_strength
+        del bpy.types.Scene.tweenkis_noise_mode
+        del bpy.types.Scene.tweenkis_noise_amplitude
+        del bpy.types.Scene.tweenkis_noise_frequency
         
         # Remove Smart Trail properties if they exist
         if hasattr(bpy.types.Scene, 'tweenkis_smart_trail_active'):
             del bpy.types.Scene.tweenkis_smart_trail_active
         if hasattr(bpy.types.Scene, 'tweenkis_trail_range'):
             del bpy.types.Scene.tweenkis_trail_range
-        if hasattr(bpy.types.Scene, 'tweenkis_trail_style'):
-            del bpy.types.Scene.tweenkis_trail_style
+        if hasattr(bpy.types.Scene, 'tweenkis_trail_dot_size'):
+            del bpy.types.Scene.tweenkis_trail_dot_size
         
         # Remove Ghost properties if they exist
-        if hasattr(bpy.types.Scene, 'tweenkis_ghost_mode'):
-            del bpy.types.Scene.tweenkis_ghost_mode
+        if hasattr(bpy.types.Scene, 'tweenkis_ghost_opacity'):
+            del bpy.types.Scene.tweenkis_ghost_opacity
         if hasattr(bpy.types.Scene, 'tweenkis_ghost_steps'):
             del bpy.types.Scene.tweenkis_ghost_steps
         if hasattr(bpy.types.Scene, 'tweenkis_ghost_step_size'):

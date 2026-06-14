@@ -72,46 +72,7 @@ def build_ik_rig():
     tgt.location = (0.0, 2.0, 3.0); tgt.keyframe_insert("location", frame=20)
     return arm, tgt
 
-# ── TEST 1: IK-aware bone ghosts (bug #2) ─────────────────────────────────────
-try:
-    reset()
-    arm, tgt = build_ik_rig()
-    sc = bpy.context.scene
-    sc.frame_set(10)
-
-    from Tweenkis.ops_ghost import GhostManager
-    # capture the ground-truth solved pose at a target frame
-    target_frame = 14
-    sc.frame_set(target_frame)
-    dg = bpy.context.evaluated_depsgraph_get()
-    truth = {pb.name: arm.evaluated_get(dg).pose.bones[pb.name].matrix.copy()
-             for pb in arm.pose.bones}
-    sc.frame_set(10)
-
-    ghost = GhostManager.create_bone_ghost(arm, target_frame, (1.0, 0.2, 0.2), 0.5)
-    check("bone ghost created", ghost is not None)
-
-    bpy.context.view_layer.update()
-    dg = bpy.context.evaluated_depsgraph_get()
-    gh_eval = ghost.evaluated_get(dg)
-    # The IK-solved chain bends; b2's solved matrix is NOT identity-FK.
-    # Verify the ghost reproduces the solved matrices (within tolerance).
-    worst = 0.0
-    for n, m_truth in truth.items():
-        m_ghost = gh_eval.pose.bones[n].matrix
-        d = max(abs(m_ghost[i][j]-m_truth[i][j]) for i in range(4) for j in range(4))
-        worst = max(worst, d)
-        print(f"      bone {n}: diff={d:.5f}")
-    check("ghost matches IK-solved pose", worst < 5e-3, f"max matrix diff={worst:.5f}")
-
-    # sanity: the solve actually moved things (else the test is vacuous)
-    moved = (truth["b2"].translation - Vector((0,0,3))).length
-    check("IK solve is non-trivial", moved > 0.1, f"b2 tip displacement={moved:.3f}")
-    check("frame restored after ghost", sc.frame_current == 10, f"frame={sc.frame_current}")
-except Exception as e:
-    check("IK ghost test", False, str(e)); traceback.print_exc()
-
-# ── TEST 2: mesh-ghost decimation from POSE mode (bug #3) ─────────────────────
+# ── TEST 1+2: mesh-only onion skin — crash-safe bake from POSE mode ───────────
 try:
     reset()
     arm, tgt = build_ik_rig()
@@ -121,18 +82,31 @@ try:
     mesh = bpy.context.active_object
     check("mesh is high-poly", len(mesh.data.vertices) > 5000, f"verts={len(mesh.data.vertices)}")
     am = mesh.modifiers.new("Armature", 'ARMATURE'); am.object = arm
-    # go into POSE mode (this is the context that broke modifier_apply before)
+    # enter POSE mode — the context that crashed mesh ghosts on 5.x before
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode='POSE')
-    check("in POSE mode for mesh ghost", bpy.context.mode == 'POSE')
+    check("in POSE mode for onion skin", bpy.context.mode == 'POSE')
 
     from Tweenkis.ops_ghost import GhostManager
-    g = GhostManager.create_mesh_ghost(mesh, 12, (0.2, 0.2, 1.0), 0.5)
-    check("mesh ghost created from POSE mode", g is not None)
-    has_dec = g is not None and any(m.type == 'DECIMATE' for m in g.modifiers)
-    check("decimate modifier present (not applied)", has_dec)
+    sc = bpy.context.scene
+    sc.frame_set(10)
+    # past (blue) + future (red) specs, one combined mesh per frame
+    specs = [(6,  (0.2, 0.2, 1.0), 0.4), (8,  (0.2, 0.2, 1.0), 0.5),
+             (12, (1.0, 0.2, 0.2), 0.5), (14, (1.0, 0.2, 0.2), 0.4)]
+    created = GhostManager.create_onion_skin([mesh], specs)
+    check("onion skin baked from POSE mode (no crash)", created == 4, f"created={created}")
+    check("frame restored after onion skin", sc.frame_current == 10, f"frame={sc.frame_current}")
+
+    coll = bpy.data.collections.get(GhostManager.COLLECTION_NAME)
+    ghosts = list(coll.objects) if coll else []
+    check("one ghost object per frame", len(ghosts) == 4, f"objects={len(ghosts)}")
+    check("ghost meshes have geometry", ghosts and all(len(g.data.vertices) > 0 for g in ghosts))
+    g12 = next((g for g in ghosts if g.name.endswith("f12")), None)
+    check("ghost has transparent material", g12 is not None and len(g12.data.materials) > 0)
+    # ghosts must NOT be the cluttered full-rig copy — they are plain meshes
+    check("ghost is a mesh (not rig copy)", g12 is not None and g12.type == 'MESH')
 except Exception as e:
-    check("mesh ghost test", False, str(e)); traceback.print_exc()
+    check("mesh onion skin test", False, str(e)); traceback.print_exc()
 
 # ── TEST 3: Time Offset 5.x layered-action fallback (bug #1) ───────────────────
 try:

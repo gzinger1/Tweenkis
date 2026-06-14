@@ -77,7 +77,12 @@ class TWEENKIS_OT_RenderPlayblast(bpy.types.Operator):
             # ── Render the viewport animation ─────────────────────────────────
             bpy.ops.render.opengl(animation=True, view_context=True)
 
-            self.report({'INFO'}, f"Tweenkis: Playblast rendered to {output_path}.mp4")
+            # Blender appends the frame range to movie filenames (e.g.
+            # name0001-0012.mp4), so report the real path via frame_path()
+            # rather than the bare base path. Must be read before the finally
+            # block restores the render settings frame_path() depends on.
+            actual_path = render.frame_path(frame=scene.frame_start)
+            self.report({'INFO'}, f"Tweenkis: Playblast rendered to {actual_path}")
             return {'FINISHED'}
 
         except Exception as e:

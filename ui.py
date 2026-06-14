@@ -63,10 +63,11 @@ class Tweenkis_PT_Main(bpy.types.Panel):
             op = flow.operator("tweenkis.apply_tween", text=label)
             op.factor = factor
         
-        # Preview slider
+        # Tween slider — drag to scrub between neighbor keys; release or type a
+        # value to commit it as a key (smart keying).
         layout.separator()
         row = layout.row()
-        row.prop(scene, "tweenkis_preview_factor", text="Preview", slider=True)
+        row.prop(scene, "tweenkis_preview_factor", text="Tween", slider=True)
         
         # === TOOLS SECTION ===
         layout.separator()
@@ -90,10 +91,17 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         layout.separator()
         layout.label(text="Curve Tools", icon='CURVE_BEZCURVE')
         
-        # Smooth and Noise tools
+        # Smooth — drag the slider to smooth the current key live
         row = layout.row(align=True)
-        row.operator("tweenkis.smooth", text="Smooth", icon='SMOOTHCURVE')
-        row.operator("tweenkis.wave_noise", text="Noise", icon='FORCE_TURBULENCE')
+        row.prop(scene, "tweenkis_smooth_factor", text="Smooth", slider=True)
+
+        # Noise — mode + live amplitude (and frequency for Wave)
+        box = layout.box()
+        col = box.column(align=True)
+        col.prop(scene, "tweenkis_noise_mode", expand=True)
+        col.prop(scene, "tweenkis_noise_amplitude", text="Amount", slider=True)
+        if scene.tweenkis_noise_mode == 'WAVE':
+            col.prop(scene, "tweenkis_noise_frequency", text="Frequency", slider=True)
         
         # Blend to Neighbor
         row = layout.row(align=True)
@@ -128,28 +136,28 @@ class Tweenkis_PT_Main(bpy.types.Panel):
             box = layout.box()
             col = box.column(align=True)
             col.prop(scene, "tweenkis_trail_range", text="Range")
-            col.prop(scene, "tweenkis_trail_style", text="Style")
+            col.prop(scene, "tweenkis_trail_dot_size", text="Dot Size", slider=True)
         
         # === ONION SKIN SECTION ===
         layout.separator()
         layout.label(text="Onion Skin", icon='GHOST_ENABLED')
         
-        # Ghost mode and controls
+        # Onion-skin controls — transparent deformed-mesh ghosts (blue = past,
+        # red = future). Works on the active mesh, or auto-finds the meshes
+        # skinned to the active armature.
         row = layout.row(align=True)
         row.operator("tweenkis.create_ghosts", text="Create Ghosts", icon='GHOST_ENABLED')
         row.operator("tweenkis.clear_ghosts", text="", icon='X')
-        
+
         # Ghost settings
         box = layout.box()
         col = box.column(align=True)
-        col.prop(scene, "tweenkis_ghost_mode", text="Mode")
-        if scene.tweenkis_ghost_mode == 'MESH':
-            col.label(text="Ghosts the deformed mesh", icon='INFO')
-        
+        col.prop(scene, "tweenkis_ghost_opacity", text="Opacity", slider=True)
+
         row = col.row(align=True)
         row.prop(scene, "tweenkis_ghost_steps", text="Steps")
         row.prop(scene, "tweenkis_ghost_step_size", text="Size")
-        
+
         col.prop(scene, "tweenkis_ghost_update_on_release", text="Auto-Update on Frame Change")
         
         # Update button when in release mode
@@ -168,17 +176,6 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         row = col.row(align=True)
         row.operator("tweenkis.render_playblast", text="Render Playblast", icon='RENDER_ANIMATION')
         row.operator("tweenkis.open_playblast_location", text="", icon='FILE_FOLDER')
-        
-        # === ADVANCED SETTINGS ===
-        # Curve tool properties (show when non-default values)
-        if (hasattr(scene, 'tweenkis_smooth_factor') and hasattr(scene, 'tweenkis_noise_strength') and 
-            (scene.tweenkis_smooth_factor != 0.5 or scene.tweenkis_noise_strength != 0.1)):
-            layout.separator()
-            box = layout.box()
-            box.label(text="Advanced Settings", icon='PREFERENCES')
-            col = box.column(align=True)
-            col.prop(scene, "tweenkis_smooth_factor", text="Smooth", slider=True)
-            col.prop(scene, "tweenkis_noise_strength", text="Noise", slider=True)
 
 
 def register():

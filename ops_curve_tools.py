@@ -14,6 +14,141 @@ from .ops_tween import (
 )
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Live slider framework for curve tools
+#
+# Curve tools edit keyframe.co[1] in place, so the change is committed the moment
+# it is written — there is no "phantom" to commit. The only hazard for a live,
+# drag-to-scrub slider is *accumulation*: re-applying noise/smooth on every slider
+# tick would pile the effect on top of itself. We avoid that exactly the way the
+# Tween slider does — by always recomputing from a stable reference. Here the
+# reference is a per-session *baseline* snapshot of the clean keyframe values,
+# captured the first time the slider moves. Each tick recomputes
+# result = f(baseline, slider_value), so dragging 0.3 → 0.5 shows 0.5 of the effect
+# on the clean curve, never stacked. The session resets (re-snapshots) when the
+# target changes (tool / armature / frame / bone selection).
+# ─────────────────────────────────────────────────────────────────────────────
+
+_live_signature = None   # (tool, armature_name, frame, sorted bone names)
+_live_baseline  = {}     # {(data_path, array_index, key_index): clean co[1]}
+
+
+def _live_targets(tool, armature_obj, bone_names, frame):
+    """Collect the (fcurve, key_index) targets at the current frame and ensure a
+    clean baseline is snapshotted for this session. Returns the target list."""
+    global _live_signature, _live_baseline
+
+    targets = []
+    for bone_data in get_fcurve_data(armature_obj, bone_names, frame):
+        for fcurve in bone_data['fcurves']:
+            for key_index in get_selected_keyframes(fcurve, frame):
+                targets.append((fcurve, key_index))
+
+    sig = (tool, armature_obj.name, round(float(frame), 3), tuple(sorted(bone_names)))
+    if sig != _live_signature:
+        # New session → capture the clean (pre-effect) baseline values.
+        _live_signature = sig
+        _live_baseline = {
+            (fc.data_path, fc.array_index, ki): fc.keyframe_points[ki].co[1]
+            for fc, ki in targets
+        }
+    return targets
+
+
+def _live_base(fcurve, key_index):
+    return _live_baseline.get((fcurve.data_path, fcurve.array_index, key_index))
+
+
+def _live_finish(context, touched_fcurves):
+    """Recalculate handles and force an animation re-evaluation so the pose at the
+    current frame updates live as the slider is dragged."""
+    for fc in touched_fcurves:
+        try:
+            fc.keyframe_points.handles_recalc()
+            fc.update()
+        except Exception:
+            pass
+    scene = context.scene
+    # Re-run the animation system so the viewport pose reflects the edited curve.
+    scene.frame_set(scene.frame_current)
+    for area in (context.screen.areas if context.screen else []):
+        if area.type == 'VIEW_3D':
+            area.tag_redraw()
+            break
+
+
+def _live_context(context):
+    """Validate + return (scene, armature, bone_names) or None."""
+    obj = context.active_object
+    if not (obj and obj.type == 'ARMATURE' and context.mode == 'POSE'):
+        return None
+    bones = [b.name for b in (context.selected_pose_bones or [])]
+    if not bones:
+        return None
+    return context.scene, obj, bones
+
+
+def smooth_live(context):
+    """Slider-driven smoothing: blend each current-frame key toward the midpoint
+    of its neighbors by tweenkis_smooth_factor, recomputed from the baseline."""
+    try:
+        ctx = _live_context(context)
+        if not ctx:
+            return
+        scene, obj, bones = ctx
+        frame  = scene.frame_current
+        factor = scene.tweenkis_smooth_factor
+
+        targets = _live_targets('SMOOTH', obj, bones, frame)
+        touched = set()
+        for fc, ki in targets:
+            base = _live_base(fc, ki)
+            if base is None:
+                continue
+            if 0 < ki < len(fc.keyframe_points) - 1:
+                prev_v = fc.keyframe_points[ki - 1].co[1]
+                next_v = fc.keyframe_points[ki + 1].co[1]
+                midpoint = (prev_v + next_v) / 2.0
+                fc.keyframe_points[ki].co[1] = base + (midpoint - base) * factor
+                touched.add(fc)
+        _live_finish(context, touched)
+    except Exception as e:
+        print(f"Tweenkis Smooth (live): {e}")
+
+
+def noise_live(context):
+    """Slider-driven wave/noise: add a wave or deterministic noise offset to each
+    current-frame key, scaled by amplitude (and frequency for WAVE), recomputed
+    from the baseline so dragging the slider never stacks."""
+    try:
+        ctx = _live_context(context)
+        if not ctx:
+            return
+        scene, obj, bones = ctx
+        frame     = scene.frame_current
+        amplitude = scene.tweenkis_noise_amplitude
+        frequency = scene.tweenkis_noise_frequency
+        mode      = scene.tweenkis_noise_mode
+
+        import random
+        targets = _live_targets('NOISE', obj, bones, frame)
+        touched = set()
+        for fc, ki in targets:
+            base = _live_base(fc, ki)
+            if base is None:
+                continue
+            if mode == 'WAVE':
+                offset = math.sin(frame * frequency) * amplitude
+            else:  # NOISE — deterministic per (frame, curve, key) so it is stable
+                random.seed(int(frame) + ki + (hash(fc.data_path) & 0xFFFF) + fc.array_index)
+                offset = (random.random() - 0.5) * 2.0 * amplitude
+            fc.keyframe_points[ki].co[1] = base + offset
+            touched.add(fc)
+        _live_finish(context, touched)
+    except Exception as e:
+        print(f"Tweenkis Noise (live): {e}")
+
+
 class TWEENKIS_OT_Smooth(bpy.types.Operator):
     """Smooth animation curves by averaging keyframe values"""
     
@@ -120,38 +255,39 @@ class TWEENKIS_OT_WaveNoise(bpy.types.Operator):
             selected_bones = [bone.name for bone in context.selected_pose_bones]
             current_frame = scene.frame_current
             
-            noise_strength = scene.tweenkis_noise_strength
-            
+            amplitude = scene.tweenkis_noise_amplitude
+            frequency = scene.tweenkis_noise_frequency
+
             # Get F-curve data for selected bones
             fcurve_data = get_fcurve_data(armature_obj, selected_bones, current_frame)
-            
+
             if not fcurve_data:
                 self.report({'WARNING'}, "Tweenkis: No animation data found")
                 return {'CANCELLED'}
-            
+
             modified_count = 0
-            
+
             for bone_data in fcurve_data:
                 for fcurve in bone_data['fcurves']:
                     selected_keys = get_selected_keyframes(fcurve, current_frame)
-                    
+
                     if not selected_keys:
                         continue
-                        
+
                     # Apply noise/wave to each selected keyframe
                     for key_index in selected_keys:
                         keyframe = fcurve.keyframe_points[key_index]
                         original_value = keyframe.co[1]
-                        
+
                         if self.mode == 'WAVE':
-                            # Add sine wave based on frame number
-                            wave_offset = math.sin(current_frame * 0.1) * noise_strength
+                            # Add sine wave (frequency controls wavelength)
+                            wave_offset = math.sin(current_frame * frequency) * amplitude
                         else:  # NOISE
-                            # Add random noise
+                            # Add deterministic random noise
                             import random
                             random.seed(current_frame + key_index)  # Deterministic based on frame
-                            wave_offset = (random.random() - 0.5) * 2 * noise_strength
-                        
+                            wave_offset = (random.random() - 0.5) * 2 * amplitude
+
                         keyframe.co[1] = original_value + wave_offset
                         modified_count += 1
             

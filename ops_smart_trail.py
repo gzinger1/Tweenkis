@@ -57,9 +57,9 @@ def _sample_bone_positions(scene, armature_obj, active_bone, frame_range):
         start = max(scene.frame_start, current_frame - frame_range)
         end   = min(scene.frame_end,   current_frame + frame_range)
 
-        step = max(1, frame_range // 30)   # at most ~60 samples total
-
-        for f in range(int(start), int(end) + 1, step):
+        # Sample EVERY frame so each dot = one frame; the gap between dots then
+        # encodes speed/easing (close dots = slow, far dots = fast), Maya-style.
+        for f in range(int(start), int(end) + 1):
             scene.frame_set(f)
             world_pos = (armature_obj.matrix_world @ active_bone.matrix).translation
             positions.append(world_pos.copy())
@@ -70,30 +70,16 @@ def _sample_bone_positions(scene, armature_obj, active_bone, frame_range):
     return positions
 
 
-def _build_trail_curve(trail_name, positions, mat, style='BEADS'):
-    """
-    Create a POLY curve object from a list of world-space positions.
-
-    style='BEADS' — tube/pipe cross-section so sample spacing is clearly visible
-    style='LINE'  — flat hairline curve with no bevel, minimal visual noise
-
-    Returns the new curve object.
-    """
+def _build_trail_line(trail_name, positions, mat):
+    """Create a thin POLY-curve line through the sampled positions (the path)."""
     curve_data = bpy.data.curves.new(trail_name + "_curve", type='CURVE')
-    curve_data.dimensions = '3D'
+    curve_data.dimensions   = '3D'
     curve_data.resolution_u = 1
-    curve_data.fill_mode = 'FULL'
-
-    if style == 'LINE':
-        curve_data.bevel_depth      = 0.0   # no cross-section — thin viewport line
-        curve_data.bevel_resolution = 0
-    else:                                    # 'BEADS' (default)
-        curve_data.bevel_depth      = 0.008  # round tube; wide enough to read spacing
-        curve_data.bevel_resolution = 4      # smooth circle cross-section
+    curve_data.bevel_depth   = 0.0   # hairline — the dots carry the timing read
+    curve_data.bevel_resolution = 0
 
     spline = curve_data.splines.new('POLY')
     spline.points.add(len(positions) - 1)    # already has 1 point
-
     for i, pos in enumerate(positions):
         spline.points[i].co = (*pos, 1.0)    # POLY points are (x, y, z, w)
 
@@ -103,20 +89,66 @@ def _build_trail_curve(trail_name, positions, mat, style='BEADS'):
     trail_obj.hide_select   = True
     trail_obj.show_in_front = True
 
-    col = _ensure_helper_collection()
-    col.objects.link(trail_obj)
-
+    _ensure_helper_collection().objects.link(trail_obj)
     return trail_obj
 
 
+def _build_trail_dots(trail_name, positions, mat, dot_size):
+    """Create one dot per frame via vertex instancing.
+
+    A vertex-only mesh holds a point at each frame position; a single small
+    icosphere is instanced on those vertices (instance_type='VERTS'). This is
+    cheap — one shared sphere drawn N times — and the dot spacing visualises
+    speed/easing. Dot size is the sphere's scale (live-adjustable).
+    """
+    col = _ensure_helper_collection()
+
+    # Vertex cloud = one vertex per sampled frame (world space).
+    cloud = bpy.data.meshes.new(trail_name + "_dotcloud")
+    cloud.from_pydata([tuple(p) for p in positions], [], [])
+    cloud.update()
+    dots_obj = bpy.data.objects.new(trail_name + "_dots", cloud)
+    dots_obj.instance_type = 'VERTS'
+    dots_obj.show_instancer_for_viewport = False   # hide the raw points
+    dots_obj.hide_select = True
+    col.objects.link(dots_obj)
+
+    # Shared low-poly sphere, instanced at every vertex of the cloud.
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=1, radius=1.0)
+    sphere_mesh = bpy.data.meshes.new(trail_name + "_dotmesh")
+    bm.to_mesh(sphere_mesh); bm.free()
+    sphere_mesh.materials.append(mat)
+
+    dot_obj = bpy.data.objects.new(trail_name + "_dot", sphere_mesh)
+    dot_obj.scale = (dot_size, dot_size, dot_size)
+    dot_obj.parent = dots_obj          # instanced on the parent's verts
+    dot_obj.hide_select   = True
+    dot_obj.show_in_front = True
+    col.objects.link(dot_obj)
+
+    return dots_obj
+
+
 def _remove_trail(trail_name):
-    """Remove trail object and its curve data."""
-    obj = bpy.data.objects.get(trail_name)
-    if obj:
-        curve_data = obj.data
+    """Remove the trail's line + dot objects (and their data)."""
+    for obj in [o for o in bpy.data.objects
+                if o.name == trail_name or o.name.startswith(trail_name + "_")]:
+        data = obj.data
         bpy.data.objects.remove(obj, do_unlink=True)
-        if curve_data and curve_data.users == 0:
-            bpy.data.curves.remove(curve_data)
+        if data and data.users == 0:
+            if isinstance(data, bpy.types.Curve):
+                bpy.data.curves.remove(data)
+            elif isinstance(data, bpy.types.Mesh):
+                bpy.data.meshes.remove(data)
+
+
+def trail_dot_size_update(self, context):
+    """Live slider callback: rescale all existing trail dot spheres."""
+    size = self.tweenkis_trail_dot_size
+    for obj in bpy.data.objects:
+        if obj.name.startswith("Trail_") and obj.name.endswith("_dot"):
+            obj.scale = (size, size, size)
 
 
 # ---------------------------------------------------------------------------
@@ -161,11 +193,12 @@ class TWEENKIS_OT_SmartTrail(bpy.types.Operator):
                     self.report({'WARNING'}, "Tweenkis: Not enough animation data to build trail")
                     return {'CANCELLED'}
 
-                mat   = _get_trail_material()
-                style = getattr(scene, 'tweenkis_trail_style', 'BEADS')
-                _build_trail_curve(trail_name, positions, mat, style=style)
+                mat      = _get_trail_material()
+                dot_size = getattr(scene, 'tweenkis_trail_dot_size', 0.03)
+                _build_trail_line(trail_name, positions, mat)
+                _build_trail_dots(trail_name, positions, mat, dot_size)
                 scene.tweenkis_smart_trail_active = True
-                self.report({'INFO'}, f"Tweenkis: Smart Trail created ({len(positions)} samples)")
+                self.report({'INFO'}, f"Tweenkis: Smart Trail created ({len(positions)} frames)")
 
             return {'FINISHED'}
 
@@ -189,12 +222,18 @@ class TWEENKIS_OT_ClearAllTrails(bpy.types.Operator):
 
             if col:
                 for obj in list(col.objects):
-                    if obj.name.startswith("Trail_"):
-                        curve_data = obj.data
+                    name = obj.name
+                    if name.startswith("Trail_"):
+                        data = obj.data
+                        # count one per trail (the line curve, not the _dots/_dot helpers)
+                        if not name.endswith(("_dots", "_dot")):
+                            count += 1
                         bpy.data.objects.remove(obj, do_unlink=True)
-                        if curve_data and curve_data.users == 0:
-                            bpy.data.curves.remove(curve_data)
-                        count += 1
+                        if data and data.users == 0:
+                            if isinstance(data, bpy.types.Curve):
+                                bpy.data.curves.remove(data)
+                            elif isinstance(data, bpy.types.Mesh):
+                                bpy.data.meshes.remove(data)
 
                 # Remove collection if it is now empty
                 if len(col.objects) == 0:
@@ -235,14 +274,14 @@ def register():
             max=100,
         )
 
-        bpy.types.Scene.tweenkis_trail_style = bpy.props.EnumProperty(
-            items=[
-                ('BEADS', 'Beads', 'Tube curve — shows spacing clearly'),
-                ('LINE',  'Line',  'Thin line curve'),
-            ],
-            name="Trail Style",
-            description="Visual style for the Smart Trail",
-            default='BEADS',
+        bpy.types.Scene.tweenkis_trail_dot_size = bpy.props.FloatProperty(
+            name="Dot Size",
+            description="Size of the per-frame dots — drag to adjust live",
+            default=0.03,
+            min=0.002,
+            max=0.3,
+            soft_max=0.1,
+            update=trail_dot_size_update,
         )
 
     except Exception as e:
@@ -257,7 +296,7 @@ def unregister():
 
         del bpy.types.Scene.tweenkis_smart_trail_active
         del bpy.types.Scene.tweenkis_trail_range
-        del bpy.types.Scene.tweenkis_trail_style
+        del bpy.types.Scene.tweenkis_trail_dot_size
 
     except Exception as e:
         print(f"Tweenkis Smart Trail Unregistration Error: {e}")

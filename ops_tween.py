@@ -250,8 +250,16 @@ def apply_pose_data(armature_obj, pose_data):
 
 def preview_tween_live(context):
     """
-    Apply tween at the current tweenkis_preview_factor WITHOUT inserting any keyframe.
-    Called from the property update callback so the user sees a live pose as they drag.
+    Apply the tween at the current tweenkis_preview_factor AND commit it as a
+    keyframe at the current frame.
+
+    Called from the slider's property update callback. Because the slider always
+    recomputes the pose from the surrounding prev/next keys (a stable reference),
+    it is idempotent: re-firing during a drag overwrites the same frame, so the
+    net result after the user releases the mouse — or types a value — is exactly
+    one key at the final factor. This is what makes "release or type ⇒ key" work
+    without a modal operator. Smart keying only touches channels that already
+    have F-curves, keeping the graph clean.
     """
     try:
         scene = context.scene
@@ -285,6 +293,10 @@ def preview_tween_live(context):
                 }
 
         apply_pose_data(obj, result_pose)
+
+        # Commit the previewed pose as a key on the current frame (smart keying:
+        # only channels that already have F-curves).
+        smart_key_insert(obj, selected_bones)
 
         # Nudge the viewport to redraw without triggering a depsgraph flush
         for area in context.screen.areas if context.screen else []:
