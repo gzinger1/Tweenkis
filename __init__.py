@@ -138,6 +138,13 @@ def register():
             max=5.0,
             update=_noise_live_update,
         )
+
+        # Collapsible "More tools" section in the N-panel (starts closed)
+        bpy.types.Scene.tweenkis_show_more_tools = bpy.props.BoolProperty(
+            name="More Tools",
+            description="Show secondary Tweenkis tools (Smooth, Blend, Push/Pull, Noise/Wave, Ease, Scale, Time Offset)",
+            default=False,
+        )
         
     except Exception as e:
         print(f"Tweenkis Registration Error: {e}")
@@ -166,6 +173,9 @@ def unregister():
         del bpy.types.Scene.tweenkis_noise_mode
         del bpy.types.Scene.tweenkis_noise_amplitude
         del bpy.types.Scene.tweenkis_noise_frequency
+
+        if hasattr(bpy.types.Scene, 'tweenkis_show_more_tools'):
+            del bpy.types.Scene.tweenkis_show_more_tools
         
         # Remove Smart Trail properties if they exist
         if hasattr(bpy.types.Scene, 'tweenkis_smart_trail_active'):

@@ -6,7 +6,7 @@ Compatible with Blender 4.0+ and 5.0+
 import bpy
 from mathutils import Vector, Quaternion
 from . import utils_math
-from .ops_tween import get_action_fcurves
+from .ops_tween import get_action_fcurves, smart_key_insert
 
 # Compatibility wrapper for frame setting
 def set_frame_safe(scene, frame):
@@ -78,6 +78,16 @@ class TWEENKIS_OT_SmartOffset(bpy.types.Operator):
             self.report({'ERROR'}, f"Tweenkis: {e}")
             return {'CANCELLED'}
     
+    @staticmethod
+    def _bone_rotation_as_quat(pbone):
+        """Normalize any rotation mode to a Quaternion (Euler has no reliable `-`)."""
+        if pbone.rotation_mode == 'QUATERNION':
+            return pbone.rotation_quaternion.copy()
+        if pbone.rotation_mode == 'AXIS_ANGLE':
+            angle, axis = pbone.rotation_axis_angle[0], Vector(pbone.rotation_axis_angle[1:4])
+            return Quaternion(axis, angle)
+        return pbone.rotation_euler.to_quaternion()
+
     def _store_original_pose(self, armature_obj, bone_names, frame):
         """Store the original pose for delta calculation"""
         try:
@@ -87,7 +97,8 @@ class TWEENKIS_OT_SmartOffset(bpy.types.Operator):
                     pbone = armature_obj.pose.bones[bone_name]
                     pose_data[bone_name] = {
                         'location': pbone.location.copy(),
-                        'rotation': pbone.rotation_quaternion.copy() if pbone.rotation_mode == 'QUATERNION' else pbone.rotation_euler.copy(),
+                        # Always Quaternion — mathutils.Euler does not support subtraction
+                        'rotation': self._bone_rotation_as_quat(pbone),
                         'scale': pbone.scale.copy(),
                         'rotation_mode': pbone.rotation_mode
                     }
@@ -108,7 +119,7 @@ class TWEENKIS_OT_SmartOffset(bpy.types.Operator):
                     pbone = armature_obj.pose.bones[bone_name]
                     pose_data[bone_name] = {
                         'location': pbone.location.copy(),
-                        'rotation': pbone.rotation_quaternion.copy() if pbone.rotation_mode == 'QUATERNION' else pbone.rotation_euler.copy(),
+                        'rotation': self._bone_rotation_as_quat(pbone),
                         'scale': pbone.scale.copy(),
                         'rotation_mode': pbone.rotation_mode
                     }
@@ -120,39 +131,34 @@ class TWEENKIS_OT_SmartOffset(bpy.types.Operator):
     
     def _calculate_delta(self, current_pose, stored_pose):
         """Calculate the difference between current and stored poses"""
-        try:
-            delta = {}
-            
-            for bone_name in current_pose:
-                if bone_name in stored_pose:
-                    current = current_pose[bone_name]
-                    stored = stored_pose[bone_name]
-                    
-                    # Calculate deltas
-                    delta_loc = current['location'] - stored['location']
-                    delta_scale = current['scale'] - stored['scale']
-                    
-                    # Calculate rotation delta
-                    if current['rotation_mode'] == 'QUATERNION':
-                        # For quaternions, delta is the relative rotation
-                        stored_inv = stored['rotation'].inverted()
-                        delta_rot = current['rotation'] @ stored_inv
-                    else:
-                        # For euler, simple subtraction
-                        delta_rot = current['rotation'] - stored['rotation']
-                    
-                    delta[bone_name] = {
-                        'location': delta_loc,
-                        'rotation': delta_rot,
-                        'scale': delta_scale,
-                        'rotation_mode': current['rotation_mode']
-                    }
-            
-            return delta
-            
-        except Exception as e:
-            print(f"Tweenkis Error calculating delta: {e}")
-            return {}
+        delta = {}
+
+        for bone_name in current_pose:
+            if bone_name not in stored_pose:
+                continue
+            try:
+                current = current_pose[bone_name]
+                stored = stored_pose[bone_name]
+
+                delta_loc = current['location'] - stored['location']
+                delta_scale = current['scale'] - stored['scale']
+
+                # Relative rotation in quaternion space (works for all modes)
+                stored_inv = stored['rotation'].inverted()
+                delta_rot = current['rotation'] @ stored_inv
+
+                delta[bone_name] = {
+                    'location': delta_loc,
+                    'rotation': delta_rot,
+                    'scale': delta_scale,
+                    'rotation_mode': current['rotation_mode']
+                }
+            except Exception as e:
+                # Don't abort the whole batch if one bone's rotation math fails —
+                # location/scale deltas on other bones should still apply.
+                print(f"Tweenkis Error calculating delta for {bone_name}: {e}")
+
+        return delta
     
     def _apply_offset_to_frames(self, armature_obj, bone_names, center_frame, delta, frame_range):
         """Apply offset with cosine falloff to surrounding frames"""
@@ -188,19 +194,29 @@ class TWEENKIS_OT_SmartOffset(bpy.types.Operator):
                         # Apply weighted scale delta
                         pbone.scale += bone_delta['scale'] * weight
                         
-                        # Apply weighted rotation delta
-                        if bone_delta['rotation_mode'] == 'QUATERNION':
-                            # Slerp between identity and delta rotation
-                            identity = Quaternion()
-                            weighted_delta_rot = utils_math.unclamped_slerp(identity, bone_delta['rotation'], weight)
+                        # Apply weighted rotation delta in quaternion space, then
+                        # write back in the bone's native rotation mode.
+                        identity = Quaternion()
+                        weighted_delta_rot = utils_math.unclamped_slerp(
+                            identity, bone_delta['rotation'], weight
+                        )
+                        mode = bone_delta['rotation_mode']
+                        if mode == 'QUATERNION':
                             pbone.rotation_quaternion = pbone.rotation_quaternion @ weighted_delta_rot
+                        elif mode == 'AXIS_ANGLE':
+                            q = self._bone_rotation_as_quat(pbone) @ weighted_delta_rot
+                            axis, angle = q.to_axis_angle()
+                            pbone.rotation_axis_angle = (angle, axis.x, axis.y, axis.z)
                         else:
-                            # Linear interpolation for euler
-                            pbone.rotation_euler += bone_delta['rotation'] * weight
+                            q = pbone.rotation_euler.to_quaternion() @ weighted_delta_rot
+                            pbone.rotation_euler = q.to_euler(mode)
                 
-                # Insert keyframes if this frame had keyframes before
-                if self._frame_has_keyframes(armature_obj, bone_names, target_frame):
-                    bpy.ops.anim.keyframe_insert_menu(type='LocRotScale')
+                # Key directly on pose bones (menu op needs a VIEW_3D UI context
+                # and fails under scripts/MCP). Always key the center frame so the
+                # user's live edit sticks; for neighbors, only key frames that
+                # already had keys.
+                if frame_offset == 0 or self._frame_has_keyframes(armature_obj, bone_names, target_frame):
+                    smart_key_insert(armature_obj, bone_names)
             
             # Restore original frame
             set_frame_safe(bpy.context.scene, original_frame)

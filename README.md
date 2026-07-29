@@ -15,7 +15,7 @@ Professional animation tools for Blender, built for animators coming from Maya (
 | Feature | What it does |
 |---|---|
 | **Instant Tween** | Snap the current pose to any % between surrounding keyframes — including overshoot and anticipation |
-| **Preview Slider** | Drag to scrub between keyframes live, without committing a keyframe |
+| **Tween Slider** | Drag to scrub between keyframes live — commits a key as you settle on a blend |
 | **Push / Pull** | Exaggerate or soften the current pose away from or toward the animation average |
 | **Smart Offset** | Ripple a pose change forward or backward in time with a smooth falloff |
 | **Curve Tools** | Smooth, add noise, ease in/out, blend to neighbor, scale keys, time-offset — all without opening the Graph Editor |
@@ -43,7 +43,7 @@ Professional animation tools for Blender, built for animators coming from Maya (
 2. Select the bones you want to affect
 3. Position the playhead between two keyframes
 4. Hit one of the instant tween buttons (**25**, **50**, **75**, **120**…) to snap to that blend
-5. Or drag the **Preview** slider to audition a pose before committing it
+5. Or drag the **Tween** slider to scrub a blend (it keys as you go)
 
 ---
 

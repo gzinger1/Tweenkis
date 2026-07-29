@@ -69,57 +69,17 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         row = layout.row()
         row.prop(scene, "tweenkis_preview_factor", text="Tween", slider=True)
         
-        # === TOOLS SECTION ===
+        # === SMART OFFSET ===
         layout.separator()
-        layout.label(text="Tools", icon='TOOL_SETTINGS')
+        layout.label(text="Smart Offset", icon='TRACKING')
         
-        # Push/Pull
         row = layout.row(align=True)
-        row.prop(scene, "tweenkis_push_pull", text="Push/Pull")
-        row.operator("tweenkis.push_pull", text="Apply", icon='FULLSCREEN_ENTER')
-        
-        # Smart Offset
-        row = layout.row(align=True)
-        row.prop(scene, "tweenkis_smart_offset_active", text="Smart Offset")
+        row.prop(scene, "tweenkis_smart_offset_active", text="Enable")
         
         if scene.tweenkis_smart_offset_active:
             sub = layout.column(align=True)
             sub.prop(scene, "tweenkis_offset_range", text="Range")
             sub.operator("tweenkis.smart_offset", text="Apply Offset", icon='TRACKING')
-        
-        # === CURVE TOOLS SECTION ===
-        layout.separator()
-        layout.label(text="Curve Tools", icon='CURVE_BEZCURVE')
-        
-        # Smooth — drag the slider to smooth the current key live
-        row = layout.row(align=True)
-        row.prop(scene, "tweenkis_smooth_factor", text="Smooth", slider=True)
-
-        # Noise — mode + live amplitude (and frequency for Wave)
-        box = layout.box()
-        col = box.column(align=True)
-        col.prop(scene, "tweenkis_noise_mode", expand=True)
-        col.prop(scene, "tweenkis_noise_amplitude", text="Amount", slider=True)
-        if scene.tweenkis_noise_mode == 'WAVE':
-            col.prop(scene, "tweenkis_noise_frequency", text="Frequency", slider=True)
-        
-        # Blend to Neighbor
-        row = layout.row(align=True)
-        blend_left = row.operator("tweenkis.blend_neighbor", text="← Blend")
-        blend_left.direction = 'LEFT'
-        blend_left.factor = 0.5
-        blend_right = row.operator("tweenkis.blend_neighbor", text="Blend →")
-        blend_right.direction = 'RIGHT'
-        blend_right.factor = 0.5
-        
-        # Advanced curve tools
-        row = layout.row(align=True)
-        row.operator("tweenkis.ease_in_out", text="Ease", icon='SMOOTHCURVE')
-        row.operator("tweenkis.scale_keys", text="Scale", icon='FULLSCREEN_ENTER')
-        
-        # Time offset tool
-        row = layout.row()
-        row.operator("tweenkis.time_offset", text="Time Offset", icon='TIME')
         
         # === VISUALIZATION SECTION ===
         layout.separator()
@@ -176,6 +136,62 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         row = col.row(align=True)
         row.operator("tweenkis.render_playblast", text="Render Playblast", icon='RENDER_ANIMATION')
         row.operator("tweenkis.open_playblast_location", text="", icon='FILE_FOLDER')
+
+        # === MORE TOOLS (collapsed by default) ===
+        # Secondary / experimental tools kept out of the main workflow.
+        layout.separator()
+        more = layout.box()
+        header = more.row()
+        header.prop(
+            scene,
+            "tweenkis_show_more_tools",
+            text="More tools",
+            icon='TRIA_DOWN' if scene.tweenkis_show_more_tools else 'TRIA_RIGHT',
+            emboss=False,
+        )
+
+        if scene.tweenkis_show_more_tools:
+            col = more.column(align=True)
+
+            # Smooth — soften current key toward neighbor midpoint
+            row = col.row(align=True)
+            row.prop(scene, "tweenkis_smooth_factor", text="Smooth", slider=True)
+
+            # Blend to Neighbor
+            row = col.row(align=True)
+            blend_left = row.operator("tweenkis.blend_neighbor", text="← Blend")
+            blend_left.direction = 'LEFT'
+            blend_left.factor = 0.5
+            blend_right = row.operator("tweenkis.blend_neighbor", text="Blend →")
+            blend_right.direction = 'RIGHT'
+            blend_right.factor = 0.5
+
+            col.separator()
+
+            # Push/Pull — exaggerate or soften an existing pose
+            row = col.row(align=True)
+            row.prop(scene, "tweenkis_push_pull", text="Push/Pull")
+            row.operator("tweenkis.push_pull", text="Apply", icon='FULLSCREEN_ENTER')
+
+            col.separator()
+
+            # Noise / Wave — use carefully; Wave is rough on IK controls
+            noise_box = col.box()
+            ncol = noise_box.column(align=True)
+            ncol.label(text="Noise / Wave")
+            ncol.prop(scene, "tweenkis_noise_mode", expand=True)
+            ncol.prop(scene, "tweenkis_noise_amplitude", text="Amount", slider=True)
+            if scene.tweenkis_noise_mode == 'WAVE':
+                ncol.prop(scene, "tweenkis_noise_frequency", text="Frequency", slider=True)
+
+            col.separator()
+
+            row = col.row(align=True)
+            row.operator("tweenkis.ease_in_out", text="Ease", icon='SMOOTHCURVE')
+            row.operator("tweenkis.scale_keys", text="Scale", icon='FULLSCREEN_ENTER')
+
+            row = col.row()
+            row.operator("tweenkis.time_offset", text="Time Offset", icon='TIME')
 
 
 def register():

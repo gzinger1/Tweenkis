@@ -7,7 +7,7 @@ Everything you can do in Tweenkis, explained step by step.
 ## Table of Contents
 
 1. [Instant Tween](#1-instant-tween)
-2. [Preview Slider](#2-preview-slider)
+2. [Tween Slider](#2-tween-slider)
 3. [Push / Pull](#3-push--pull)
 4. [Smart Offset](#4-smart-offset)
 5. [Curve Tools](#5-curve-tools)
@@ -41,21 +41,21 @@ Everything you can do in Tweenkis, explained step by step.
 
 ---
 
-## 2. Preview Slider
+## 2. Tween Slider
 
-**What it does:** Lets you scrub between surrounding keyframes live in the viewport without inserting a keyframe. Drag the slider, see the pose update in real time, then decide whether to commit it.
+**What it does:** Lets you scrub between surrounding keyframes live in the viewport. As you drag (or type a value), Tweenkis applies the blend **and inserts a keyframe** at the current frame using smart keying (only channels that already have F-curves).
 
 **How to use:**
 1. Select your bones in Pose Mode
 2. Position the playhead between two keyframes
-3. Drag the **Preview** slider in the Tweenkis panel
-4. The bones update as you drag — no keyframe is inserted yet
-5. When you find the pose you want, use one of the Instant Tween buttons to lock it in
+3. Drag the **Tween** slider in the Tweenkis panel
+4. The bones update as you drag, and a key is written at the current frame
+5. Release the mouse or type an exact percentage to settle on the final blend
 
 **Tips:**
 - The slider goes from 0% (previous keyframe) to 100% (next keyframe)
-- It resets to 50% automatically when you move to a new frame
-- This is the safest way to try out a tween before committing — nothing gets saved until you hit a button
+- Re-dragging recomputes from the neighbor keys (it does not stack), so you always converge on one key at the final factor
+- For a one-click snap (including overshoot like **-10** or **120**), use the Instant Tween buttons instead
 
 ---
 

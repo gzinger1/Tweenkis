@@ -172,6 +172,49 @@ def smart_key_insert(armature_obj, bone_names):
         print(f"Tweenkis Error in smart key insert: {e}")
 
 
+def _capture_pose_bones(armature_obj, bone_names):
+    """Snapshot live pose-bone channels (location / rotation-as-quat / scale).
+
+    Rotation is always stored as a Quaternion so callers can interpolate
+    consistently; rotation_mode is kept so apply_pose_data can convert back.
+    """
+    pose_data = {}
+    for bone_name in bone_names:
+        if bone_name not in armature_obj.pose.bones:
+            continue
+        pbone = armature_obj.pose.bones[bone_name]
+
+        if pbone.rotation_mode == 'QUATERNION':
+            rotation = pbone.rotation_quaternion.copy()
+        elif pbone.rotation_mode == 'AXIS_ANGLE':
+            angle, axis = pbone.rotation_axis_angle[0], Vector(pbone.rotation_axis_angle[1:4])
+            rotation = Quaternion(axis, angle)
+        else:
+            # Euler modes — convert to quaternion for consistent interpolation
+            rotation = pbone.rotation_euler.to_quaternion()
+
+        pose_data[bone_name] = {
+            'location': pbone.location.copy(),
+            'rotation': rotation,
+            'scale': pbone.scale.copy(),
+            'rotation_mode': pbone.rotation_mode,
+        }
+    return pose_data
+
+
+def get_live_pose_data(armature_obj, bone_names):
+    """Read the current live pose without changing the frame.
+
+    Use this when the animator may have unkeyed edits — frame_set would
+    re-evaluate F-curves and wipe those edits (see Push/Pull).
+    """
+    try:
+        return _capture_pose_bones(armature_obj, bone_names)
+    except Exception as e:
+        print(f"Tweenkis Error getting live pose data: {e}")
+        return {}
+
+
 def get_pose_data(armature_obj, bone_names, frame):
     """Extract pose data for specified bones at a specific frame"""
     try:
@@ -181,32 +224,7 @@ def get_pose_data(armature_obj, bone_names, frame):
         try:
             # Set frame and update scene with compatibility wrapper
             set_frame_safe(bpy.context.scene, frame)
-            
-            pose_data = {}
-            for bone_name in bone_names:
-                if bone_name in armature_obj.pose.bones:
-                    pbone = armature_obj.pose.bones[bone_name]
-                    
-                    # Handle different rotation modes - convert all to quaternion for consistent interpolation
-                    if pbone.rotation_mode == 'QUATERNION':
-                        rotation = pbone.rotation_quaternion.copy()
-                    elif pbone.rotation_mode == 'AXIS_ANGLE':
-                        # Convert AXIS_ANGLE to Quaternion before storing
-                        rotation = pbone.rotation_axis_angle
-                        angle, axis = rotation[0], Vector(rotation[1:4])
-                        rotation = Quaternion(axis, angle)
-                    else:
-                        # Euler modes - convert to quaternion for consistent interpolation
-                        rotation = pbone.rotation_euler.to_quaternion()
-                    
-                    pose_data[bone_name] = {
-                        'location': pbone.location.copy(),
-                        'rotation': rotation,
-                        'scale': pbone.scale.copy(),
-                        'rotation_mode': pbone.rotation_mode
-                    }
-            
-            return pose_data
+            return _capture_pose_bones(armature_obj, bone_names)
             
         finally:
             # Restore original frame - guaranteed to execute even if errors occur
@@ -483,7 +501,9 @@ class TWEENKIS_OT_PushPull(bpy.types.Operator):
                 self.report({'WARNING'}, "Tweenkis: Need keyframes before and after current frame for Push/Pull")
                 return {'CANCELLED'}
 
-            current_pose = get_pose_data(armature_obj, selected_bones, current_frame)
+            # Capture the LIVE pose first. get_pose_data() uses frame_set, which
+            # re-evaluates F-curves and would wipe any unkeyed animator tweak.
+            current_pose = get_live_pose_data(armature_obj, selected_bones)
             prev_pose    = get_pose_data(armature_obj, selected_bones, prev_frame)
             next_pose    = get_pose_data(armature_obj, selected_bones, next_frame)
 
