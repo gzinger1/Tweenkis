@@ -102,9 +102,8 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         layout.separator()
         layout.label(text="Onion Skin", icon='GHOST_ENABLED')
         
-        # Onion-skin controls — transparent deformed-mesh ghosts (blue = past,
-        # red = future). Works on the active mesh, or auto-finds the meshes
-        # skinned to the active armature.
+        # Onion-skin controls — transparent deformed-mesh ghosts.
+        # Before/After colors are user-pickable (defaults: blue past / red future).
         row = layout.row(align=True)
         row.operator("tweenkis.create_ghosts", text="Create Ghosts", icon='GHOST_ENABLED')
         row.operator("tweenkis.clear_ghosts", text="", icon='X')
@@ -115,14 +114,14 @@ class Tweenkis_PT_Main(bpy.types.Panel):
         col.prop(scene, "tweenkis_ghost_opacity", text="Opacity", slider=True)
 
         row = col.row(align=True)
+        row.prop(scene, "tweenkis_ghost_color_before", text="Before")
+        row.prop(scene, "tweenkis_ghost_color_after", text="After")
+
+        row = col.row(align=True)
         row.prop(scene, "tweenkis_ghost_steps", text="Steps")
         row.prop(scene, "tweenkis_ghost_step_size", text="Size")
 
-        col.prop(scene, "tweenkis_ghost_update_on_release", text="Auto-Update on Frame Change")
-        
-        # Update button when in release mode
-        if scene.tweenkis_ghost_update_on_release:
-            col.operator("tweenkis.update_ghosts", text="Update Ghosts", icon='FILE_REFRESH')
+        col.operator("tweenkis.update_ghosts", text="Update Ghosts", icon='FILE_REFRESH')
         
         # === PLAYBLAST SECTION ===
         layout.separator()

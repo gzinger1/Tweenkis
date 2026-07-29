@@ -32,13 +32,24 @@ class GhostManager:
     
     @classmethod
     def clear_ghosts(cls):
-        """Clear all ghost objects from the collection"""
+        """Clear all ghost objects from the collection and free their datablocks."""
         collection = bpy.data.collections.get(cls.COLLECTION_NAME)
-        
+
         if collection:
-            # Remove all objects from collection
             for obj in list(collection.objects):
+                mesh = obj.data if obj.type == 'MESH' else None
                 bpy.data.objects.remove(obj, do_unlink=True)
+                # Free orphaned mesh datablocks (Clear used to leak GhostMesh_*)
+                if mesh is not None and mesh.users == 0:
+                    bpy.data.meshes.remove(mesh)
+
+        # Sweep leftovers from older sessions / failed clears
+        for mesh in list(bpy.data.meshes):
+            if mesh.name.startswith("GhostMesh_") and mesh.users == 0:
+                bpy.data.meshes.remove(mesh)
+        for mat in list(bpy.data.materials):
+            if mat.name.startswith(cls.MATERIAL_PREFIX) and mat.users == 0:
+                bpy.data.materials.remove(mat)
     
     @classmethod
     def create_onion_skin(cls, mesh_objs, specs, decimate_threshold=40000):
@@ -84,6 +95,12 @@ class GhostManager:
                 combined = bpy.data.meshes.new(f"GhostMesh_f{target_frame}")
                 bm.to_mesh(combined)
                 bm.free()
+                # Solid/Workbench ignores Principled Alpha. It uses Viewport Display
+                # colors — and if Color Attributes exist, Solid+Attribute/Vertex
+                # mode paints THOSE instead of object/material color (opaque).
+                # Strip color layers so opacity via obj.color / diffuse_color works
+                # in the Solid mode animators actually use.
+                cls._prepare_ghost_mesh_for_solid(combined)
                 baked.append((combined, f"Ghost_f{target_frame}", color, alpha))
         finally:
             # Always restore the original frame before we touch the scene further
@@ -96,10 +113,11 @@ class GhostManager:
             ghost_obj = bpy.data.objects.new(name, mesh_data)
             # Verts are already in world space → identity transform.
             cls.apply_mesh_ghost_material(ghost_obj, color, alpha)
-            # Object viewport color so the ghosts also colour-code in SOLID mode
-            # (set viewport Color → Object). Material alpha/colour still needs
-            # Material-Preview/Rendered shading.
+            # Workbench / Solid mode reads Object Viewport Display color+alpha
+            # when shading Color is Object, or when Attribute/Vertex has no
+            # color layers (we strip those on bake).
             ghost_obj.color = (color[0], color[1], color[2], alpha)
+            ghost_obj.show_transparent = True
             if len(mesh_data.vertices) > decimate_threshold:
                 cls.apply_decimation(ghost_obj, 0.25)
             ghost_obj.display_type = 'SOLID'
@@ -109,6 +127,22 @@ class GhostManager:
             collection.objects.link(ghost_obj)
             created += 1
         return created
+
+    @classmethod
+    def _prepare_ghost_mesh_for_solid(cls, mesh):
+        """Remove color attributes so Solid-mode opacity can use object color.
+
+        Storm (and most production characters) ship many color attributes. When
+        the viewport is Solid + Color=Attribute/Vertex, Workbench draws those
+        layers and ignores Object/Material Viewport Display alpha — so the
+        Opacity slider appears broken. Ghosts only need positions + faces.
+        """
+        try:
+            if hasattr(mesh, "color_attributes"):
+                for attr in list(mesh.color_attributes):
+                    mesh.color_attributes.remove(attr)
+        except Exception as e:
+            print(f"Tweenkis Ghost: could not strip color attributes: {e}")
 
     @classmethod
     def apply_decimation(cls, obj, ratio):
@@ -137,11 +171,17 @@ class GhostManager:
     
     @classmethod
     def get_or_create_ghost_material(cls, color, alpha):
-        """Get or create a ghost material with specified color and alpha"""
+        """Get or create a ghost material with specified color and alpha.
+
+        Solid/Workbench does NOT use Principled BSDF Alpha. It uses
+        Material.Viewport Display → Color (diffuse_color), including alpha.
+        We set both so Material Preview/Rendered still look right too.
+        """
         material_name = f"{cls.MATERIAL_PREFIX}_{color[0]:.1f}_{color[1]:.1f}_{color[2]:.1f}_{alpha:.2f}"
         material = bpy.data.materials.get(material_name)
-        
-        if material is None:
+        created = material is None
+
+        if created:
             material = bpy.data.materials.new(material_name)
             material.use_nodes = True
             
@@ -170,7 +210,19 @@ class GhostManager:
                 material.blend_method = 'BLEND'
             if hasattr(material, 'show_transparent_back'):
                 material.show_transparent_back = False
-        
+        else:
+            # Refresh cached material — orphan mats from earlier sessions can
+            # share a rounded name but carry a stale Alpha / diffuse_color.
+            if material.use_nodes and material.node_tree:
+                for node in material.node_tree.nodes:
+                    if node.type == 'BSDF_PRINCIPLED':
+                        node.inputs['Base Color'].default_value = (*color, 1.0)
+                        node.inputs['Alpha'].default_value = alpha
+                        break
+
+        # Workbench / Solid mode color + opacity (this is what animators see)
+        material.diffuse_color = (color[0], color[1], color[2], alpha)
+
         return material
 
 
@@ -219,8 +271,9 @@ class TWEENKIS_OT_CreateGhosts(bpy.types.Operator):
             # Clear existing ghosts to prevent duplicates
             GhostManager.clear_ghosts()
 
-            future_color = (1.0, 0.2, 0.2)  # Red — future frames
-            past_color   = (0.2, 0.2, 1.0)  # Blue — past frames
+            # Colors come from the Onion Skin UI pickers (defaults: blue past / red future)
+            past_color = tuple(scene.tweenkis_ghost_color_before)
+            future_color = tuple(scene.tweenkis_ghost_color_after)
 
             # Build the (frame, color, alpha) plan; alpha fades with distance and
             # is scaled by the global opacity slider.
@@ -285,67 +338,6 @@ class TWEENKIS_OT_UpdateGhosts(bpy.types.Operator):
         return bpy.ops.tweenkis.create_ghosts()
 
 
-# ---------------------------------------------------------------------------
-# Ghost auto-update handler (frame_change_post)
-# ---------------------------------------------------------------------------
-
-def _ghost_frame_change_handler(scene, depsgraph=None):
-    """
-    Schedule a ghost re-creation whenever the frame changes.
-
-    IMPORTANT: bpy.ops must NOT be called directly inside a frame_change_post
-    handler — Blender's operator context is invalid at that point and calling
-    operators from a handler crashes Blender.  Instead we register a
-    zero-delay timer so the actual work runs back in the main event loop
-    where operators have a proper context.
-    """
-    try:
-        if not getattr(scene, 'tweenkis_ghost_update_on_release', False):
-            return
-
-        # Only act when there is already a ghost collection to update
-        if not bpy.data.collections.get(GhostManager.COLLECTION_NAME):
-            return
-
-        ctx = bpy.context
-        # Must be in Pose Mode with an active armature
-        if not (ctx.active_object and
-                ctx.active_object.type == 'ARMATURE' and
-                ctx.mode == 'POSE'):
-            return
-
-        # Defer to a timer — runs in the main loop with a valid operator context
-        def _do_ghost_update():
-            try:
-                if (bpy.context.active_object and
-                        bpy.context.active_object.type == 'ARMATURE' and
-                        bpy.context.mode == 'POSE'):
-                    bpy.ops.tweenkis.create_ghosts()
-            except Exception as e:
-                print(f"Tweenkis Ghost Auto-Update (timer): {e}")
-            return None  # returning None cancels the timer (don't repeat)
-
-        # Only register if not already pending
-        if not bpy.app.timers.is_registered(_do_ghost_update):
-            bpy.app.timers.register(_do_ghost_update, first_interval=0.0)
-
-    except Exception as e:
-        print(f"Tweenkis Ghost Auto-Update Error: {e}")
-
-
-def _ghost_update_on_release_changed(self, context):
-    """
-    Property update callback: register or unregister the frame-change handler
-    whenever the 'Update on Release' checkbox is toggled.
-    """
-    if self.tweenkis_ghost_update_on_release:
-        if _ghost_frame_change_handler not in bpy.app.handlers.frame_change_post:
-            bpy.app.handlers.frame_change_post.append(_ghost_frame_change_handler)
-    else:
-        if _ghost_frame_change_handler in bpy.app.handlers.frame_change_post:
-            bpy.app.handlers.frame_change_post.remove(_ghost_frame_change_handler)
-
-
 def register():
     """Register ghost operators and properties"""
     try:
@@ -360,6 +352,26 @@ def register():
             default=0.5,
             min=0.05,
             max=1.0,
+        )
+
+        bpy.types.Scene.tweenkis_ghost_color_before = bpy.props.FloatVectorProperty(
+            name="Before",
+            description="Color for past-frame onion-skin ghosts",
+            subtype='COLOR',
+            size=3,
+            min=0.0,
+            max=1.0,
+            default=(0.2, 0.2, 1.0),
+        )
+
+        bpy.types.Scene.tweenkis_ghost_color_after = bpy.props.FloatVectorProperty(
+            name="After",
+            description="Color for future-frame onion-skin ghosts",
+            subtype='COLOR',
+            size=3,
+            min=0.0,
+            max=1.0,
+            default=(1.0, 0.2, 0.2),
         )
 
         bpy.types.Scene.tweenkis_ghost_steps = bpy.props.IntProperty(
@@ -377,14 +389,7 @@ def register():
             min=1,
             max=10
         )
-        
-        bpy.types.Scene.tweenkis_ghost_update_on_release = bpy.props.BoolProperty(
-            name="Auto-Update Ghosts",
-            description="Automatically recreate ghosts on every frame change (scrubbing, playback)",
-            default=False,
-            update=_ghost_update_on_release_changed,
-        )
-        
+
     except Exception as e:
         print(f"Tweenkis Ghost Registration Error: {e}")
 
@@ -392,19 +397,16 @@ def register():
 def unregister():
     """Unregister ghost operators and properties"""
     try:
-        # Always remove the frame-change handler on unregister
-        if _ghost_frame_change_handler in bpy.app.handlers.frame_change_post:
-            bpy.app.handlers.frame_change_post.remove(_ghost_frame_change_handler)
-
         bpy.utils.unregister_class(TWEENKIS_OT_UpdateGhosts)
         bpy.utils.unregister_class(TWEENKIS_OT_ClearGhosts)
         bpy.utils.unregister_class(TWEENKIS_OT_CreateGhosts)
 
         # Remove scene properties
         del bpy.types.Scene.tweenkis_ghost_opacity
+        del bpy.types.Scene.tweenkis_ghost_color_before
+        del bpy.types.Scene.tweenkis_ghost_color_after
         del bpy.types.Scene.tweenkis_ghost_steps
         del bpy.types.Scene.tweenkis_ghost_step_size
-        del bpy.types.Scene.tweenkis_ghost_update_on_release
         
     except Exception as e:
         print(f"Tweenkis Ghost Unregistration Error: {e}")

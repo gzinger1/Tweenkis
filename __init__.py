@@ -188,13 +188,14 @@ def unregister():
         # Remove Ghost properties if they exist
         if hasattr(bpy.types.Scene, 'tweenkis_ghost_opacity'):
             del bpy.types.Scene.tweenkis_ghost_opacity
+        if hasattr(bpy.types.Scene, 'tweenkis_ghost_color_before'):
+            del bpy.types.Scene.tweenkis_ghost_color_before
+        if hasattr(bpy.types.Scene, 'tweenkis_ghost_color_after'):
+            del bpy.types.Scene.tweenkis_ghost_color_after
         if hasattr(bpy.types.Scene, 'tweenkis_ghost_steps'):
             del bpy.types.Scene.tweenkis_ghost_steps
         if hasattr(bpy.types.Scene, 'tweenkis_ghost_step_size'):
             del bpy.types.Scene.tweenkis_ghost_step_size
-        if hasattr(bpy.types.Scene, 'tweenkis_ghost_update_on_release'):
-            del bpy.types.Scene.tweenkis_ghost_update_on_release
-        
         # Remove Playblast properties if they exist
         if hasattr(bpy.types.Scene, 'tweenkis_playblast_show_overlay'):
             del bpy.types.Scene.tweenkis_playblast_show_overlay
