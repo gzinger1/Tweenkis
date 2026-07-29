@@ -5,8 +5,8 @@ bl_info = {
     "version": (1, 5, 0),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar (N) > Tweenkis",
-    "warning": "",
-    "doc_url": "https://github.com/guyzi1/Tweenkis",
+    "warning": "Alpha — core tools tested; secondary tools under More tools may change",
+    "doc_url": "https://github.com/gzinger1/Tweenkis",
     "category": "Animation",
     "support": "COMMUNITY",
 }
