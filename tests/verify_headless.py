@@ -6,31 +6,41 @@ Run against the WORKING TREE (factory-startup avoids loading any installed copy)
         --background --factory-startup \\
         --python tests/verify_headless.py
 
-Tested on Blender 5.0 and 5.1. The pass/fail summary prints at the end.
+The pass/fail summary prints at the end.
 """
-import sys, os, traceback
+
+import os
+import sys
+import traceback
+
 import bpy
-from mathutils import Vector, Matrix
 
 # This file lives at <repo>/tests/, so the add-on package dir is the repo itself;
 # put its parent on sys.path so `import Tweenkis` resolves to the working tree.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 RESULTS = []
+
+
 def check(name, cond, detail=""):
     RESULTS.append((name, bool(cond), detail))
     print(f"[{'PASS' if cond else 'FAIL'}] {name}  {detail}")
 
+
 def mat_close(a, b, tol=1e-3):
-    return max(abs(a[i][j]-b[i][j]) for i in range(4) for j in range(4)) < tol
+    return max(abs(a[i][j] - b[i][j]) for i in range(4) for j in range(4)) < tol
+
 
 # ── Register addon ──────────────────────────────────────────────────────────
 try:
     import Tweenkis
+
     Tweenkis.register()
     check("addon registers", True, f"v{Tweenkis.bl_info['version']}")
 except Exception as e:
-    check("addon registers", False, str(e)); traceback.print_exc();
+    check("addon registers", False, str(e))
+    traceback.print_exc()
+
 
 def reset():
     # Clear scene data WITHOUT read_factory_settings (which would unregister the
@@ -40,6 +50,7 @@ def reset():
     for coll in (bpy.data.actions, bpy.data.armatures, bpy.data.meshes):
         for d in list(coll):
             coll.remove(d)
+
 
 # ── Build a 3-bone IK chain driven by an animated target ──────────────────────
 def build_ik_rig():
@@ -55,7 +66,7 @@ def build_ik_rig():
         eb.head = (0, 0, float(i))
         eb.tail = (0, 0, float(i + 1))
         if i > 0:
-            eb.parent = arm_data.edit_bones[names[i-1]]
+            eb.parent = arm_data.edit_bones[names[i - 1]]
             eb.use_connect = True
     bpy.ops.object.mode_set(mode='POSE')
 
@@ -68,11 +79,14 @@ def build_ik_rig():
 
     sc = bpy.context.scene
     sc.frame_start, sc.frame_end = 1, 20
-    tgt.location = (2.0, 0.0, 1.0); tgt.keyframe_insert("location", frame=1)
-    tgt.location = (0.0, 2.0, 3.0); tgt.keyframe_insert("location", frame=20)
+    tgt.location = (2.0, 0.0, 1.0)
+    tgt.keyframe_insert("location", frame=1)
+    tgt.location = (0.0, 2.0, 3.0)
+    tgt.keyframe_insert("location", frame=20)
     return arm, tgt
 
-# ── TEST 1+2: mesh-only onion skin — crash-safe bake from POSE mode ───────────
+
+# ── Onion skin — crash-safe bake from POSE mode ───────────
 try:
     reset()
     arm, tgt = build_ik_rig()
@@ -81,18 +95,19 @@ try:
     bpy.ops.mesh.primitive_grid_add(x_subdivisions=90, y_subdivisions=90)
     mesh = bpy.context.active_object
     check("mesh is high-poly", len(mesh.data.vertices) > 5000, f"verts={len(mesh.data.vertices)}")
-    am = mesh.modifiers.new("Armature", 'ARMATURE'); am.object = arm
+    am = mesh.modifiers.new("Armature", 'ARMATURE')
+    am.object = arm
     # enter POSE mode — the context that crashed mesh ghosts on 5.x before
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode='POSE')
     check("in POSE mode for onion skin", bpy.context.mode == 'POSE')
 
     from Tweenkis.ops_ghost import GhostManager
+
     sc = bpy.context.scene
     sc.frame_set(10)
-    # past (blue) + future (red) specs, one combined mesh per frame
-    specs = [(6,  (0.2, 0.2, 1.0), 0.4), (8,  (0.2, 0.2, 1.0), 0.5),
-             (12, (1.0, 0.2, 0.2), 0.5), (14, (1.0, 0.2, 0.2), 0.4)]
+    # (frame, side, step, fade): two past + two future, one combined mesh per frame
+    specs = [(6, -1, 2, 0.4), (8, -1, 1, 0.5), (12, 1, 1, 0.5), (14, 1, 2, 0.4)]
     created = GhostManager.create_onion_skin([mesh], specs)
     check("onion skin baked from POSE mode (no crash)", created == 4, f"created={created}")
     check("frame restored after onion skin", sc.frame_current == 10, f"frame={sc.frame_current}")
@@ -106,9 +121,10 @@ try:
     # ghosts must NOT be the cluttered full-rig copy — they are plain meshes
     check("ghost is a mesh (not rig copy)", g12 is not None and g12.type == 'MESH')
 except Exception as e:
-    check("mesh onion skin test", False, str(e)); traceback.print_exc()
+    check("mesh onion skin test", False, str(e))
+    traceback.print_exc()
 
-# ── TEST 3: Time Offset 5.x layered-action fallback (bug #1) ───────────────────
+# ── Time Offset 5.x layered-action fallback ───────────────────
 try:
     reset()
     arm, tgt = build_ik_rig()
@@ -118,26 +134,37 @@ try:
     # animate a pose bone directly so it has its own fcurves
     pb = arm.pose.bones["b0"]
     pb.rotation_mode = 'XYZ'
-    pb.rotation_euler = (0.1, 0, 0); pb.keyframe_insert("rotation_euler", frame=1)
-    pb.rotation_euler = (0.5, 0, 0); pb.keyframe_insert("rotation_euler", frame=20)
+    pb.rotation_euler = (0.1, 0, 0)
+    pb.keyframe_insert("rotation_euler", frame=1)
+    pb.rotation_euler = (0.5, 0, 0)
+    pb.keyframe_insert("rotation_euler", frame=20)
     bpy.ops.pose.select_all(action='SELECT')
-    sc.frame_set(10)  # NO key here -> forces the old `action.fcurves` fallback branch
-    res = bpy.ops.tweenkis.time_offset(offset_frames=3.0)
-    check("time_offset runs on 5.x (no crash)", 'FINISHED' in res or 'CANCELLED' in res, str(res))
+    sc.frame_set(20)
+    before = pb.rotation_euler.x
+    sc.tweenkis_time_shift = 3.0
+    bpy.context.view_layer.update()
+    check(
+        "time offset works on layered actions",
+        pb.rotation_euler.x < before - 1e-3,
+        f"{before} -> {pb.rotation_euler.x}",
+    )
 except Exception as e:
-    # An AttributeError on action.fcurves is exactly bug #1 resurfacing
-    check("time_offset runs on 5.x (no crash)", False, str(e)); traceback.print_exc()
+    check("time offset works on layered actions", False, str(e))
+    traceback.print_exc()
 
-# ── TEST 4: tween core + playblast state save/restore ─────────────────────────
+# ── Tween core + playblast state save/restore ─────────────────────────
 try:
     reset()
     arm, tgt = build_ik_rig()
     sc = bpy.context.scene
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode='POSE')
-    pb = arm.pose.bones["b0"]; pb.rotation_mode = 'XYZ'
-    pb.rotation_euler = (0.0, 0, 0); pb.keyframe_insert("rotation_euler", frame=1)
-    pb.rotation_euler = (1.0, 0, 0); pb.keyframe_insert("rotation_euler", frame=20)
+    pb = arm.pose.bones["b0"]
+    pb.rotation_mode = 'XYZ'
+    pb.rotation_euler = (0.0, 0, 0)
+    pb.keyframe_insert("rotation_euler", frame=1)
+    pb.rotation_euler = (1.0, 0, 0)
+    pb.keyframe_insert("rotation_euler", frame=20)
     bpy.ops.pose.select_all(action='SELECT')
     sc.frame_set(10)
     res = bpy.ops.tweenkis.apply_tween(factor=50.0)
@@ -153,44 +180,55 @@ try:
     after = (r.image_settings.file_format, r.use_stamp, r.filepath, r.ffmpeg.format)
     check("playblast restores render settings", before == after, f"{before} == {after}")
 except Exception as e:
-    check("tween/playblast test", False, str(e)); traceback.print_exc()
+    check("tween/playblast test", False, str(e))
+    traceback.print_exc()
 
-# ── TEST 5: apply_pose_data accepts a raw Euler (bug A) ───────────────────────
-try:
-    import mathutils
-    from Tweenkis.ops_tween import apply_pose_data
-    reset()
-    arm, tgt = build_ik_rig()
-    bpy.context.view_layer.objects.active = arm
-    bpy.ops.object.mode_set(mode='POSE')
-    pb = arm.pose.bones["b0"]; pb.rotation_mode = 'XYZ'
-    pose = {"b0": {'location': pb.location.copy(),
-                    'rotation': mathutils.Euler((0.3, 0.0, 0.0), 'XYZ'),  # raw Euler!
-                    'scale': pb.scale.copy(), 'rotation_mode': 'XYZ'}}
-    apply_pose_data(arm, pose)
-    got = arm.pose.bones["b0"].rotation_euler.x
-    check("apply_pose_data accepts Euler input", abs(got - 0.3) < 1e-4, f"euler.x={got:.4f}")
-except Exception as e:
-    check("apply_pose_data accepts Euler input", False, str(e)); traceback.print_exc()
+# ── Tweening Euler and axis-angle bones writes the right values ─
+for mode, prop, end in (
+    ('XYZ', 'rotation_euler', (0.6, 0.0, 0.0)),
+    ('AXIS_ANGLE', 'rotation_axis_angle', (0.6, 1.0, 0.0, 0.0)),
+):
+    try:
+        reset()
+        arm, tgt = build_ik_rig()
+        bpy.context.view_layer.objects.active = arm
+        bpy.ops.object.mode_set(mode='POSE')
+        pb = arm.pose.bones["b0"]
+        pb.rotation_mode = mode
+        setattr(pb, prop, (0.0, *end[1:]))
+        pb.keyframe_insert(prop, frame=1)
+        setattr(pb, prop, end)
+        pb.keyframe_insert(prop, frame=20)
+        bpy.ops.pose.select_all(action='SELECT')
+        bpy.context.scene.frame_set(10)
+        bpy.ops.tweenkis.apply_tween(factor=50.0)
+        got = getattr(pb, prop)[0]
+        check(f"tween keys {mode} rotation", abs(got - 0.3) < 1e-4, f"{got:.4f}")
+    except Exception as e:
+        check(f"tween keys {mode} rotation", False, str(e))
+        traceback.print_exc()
 
-# ── TEST 6: playblast configures FFMPEG via media_type, restores it (bug B) ────
+# ── Playblast configures FFMPEG via media_type, restores it ────
 try:
     reset()
     sc = bpy.context.scene
     ims = sc.render.image_settings
     mt_before = ims.media_type if hasattr(ims, 'media_type') else None
     try:
-        bpy.ops.tweenkis.render_playblast()   # GL render fails headless; config path runs
+        bpy.ops.tweenkis.render_playblast()  # GL render fails headless; config path runs
     except Exception:
         pass
     mt_after = ims.media_type if hasattr(ims, 'media_type') else None
     check("playblast restores media_type", mt_before == mt_after, f"{mt_before} == {mt_after}")
 except Exception as e:
-    check("playblast media_type test", False, str(e)); traceback.print_exc()
+    check("playblast media_type test", False, str(e))
+    traceback.print_exc()
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 print("\n==== TWEENKIS VERIFY SUMMARY ====")
 passed = sum(1 for _, ok, _ in RESULTS if ok)
-for n, ok, d in RESULTS:
+for n, ok, _ in RESULTS:
     print(f"  {'PASS' if ok else 'FAIL'}  {n}")
 print(f"==== {passed}/{len(RESULTS)} passed ====")
+if passed != len(RESULTS):
+    sys.exit(1)

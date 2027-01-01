@@ -1,294 +1,207 @@
 """
-Tweenkis Smart Offset Operation - AnimAide-style pose offset propagation
-Compatible with Blender 4.0+ and 5.0+
+Tweenkis - Smart Offset
+Pose a bone, click Apply, and the change ripples to the keys around the current
+frame with a smooth falloff. Only existing keys are touched, plus one key on the
+current frame for the channels that changed.
+
+What counts as "the change"?
+----------------------------
+The live pose minus the *reference*: the curves as they were when the playhead
+arrived on this frame. That works with Auto Keying on, where the edit is already
+in the curves by the time Apply is clicked. Without a matching reference (other
+rig, other frame, file just opened) the current curves are used, which still
+catches every pose that isn't keyed yet.
+
+References are stored under a serial number kept in the scene, so undoing an
+Apply also brings back the reference that belongs to it.
 """
 
 import bpy
-from mathutils import Vector, Quaternion
-from . import utils_math
-from .ops_tween import get_action_fcurves, smart_key_insert
+import numpy as np
+from mathutils import Quaternion
 
-# Compatibility wrapper for frame setting
-def set_frame_safe(scene, frame):
-    """Safely set frame with compatibility for different Blender versions"""
-    try:
-        scene.frame_set(frame)
-    except Exception:
-        # Fallback: set frame directly (scene.update() removed in Blender 2.8x)
-        scene.frame_current = frame
+from . import core
+from .utils_math import axis_angle_to_quat, cosine_falloff, quat_to_axis_angle, unclamped_slerp
+
+_references = {}  # serial -> {"rig", "frame", "values": {(bone, prop, index): value}}
+_KEEP = 32
+
+
+def capture_reference(context):
+    """Remember the active rig's curve values at the current frame."""
+    scene, arm = context.scene, context.active_object
+    if not core.pose_poll(context):
+        return
+    frame = core.action_frame(arm, scene.frame_current)
+    _references[scene.tweenkis_offset_serial] = {
+        "rig": arm.name,
+        "frame": scene.frame_current,
+        "values": {
+            (bone, prop, i): fc.evaluate(frame)
+            for bone, curves in core.bone_curves(arm, arm.pose.bones.keys()).items()
+            for (prop, i), fc in curves.items()
+        },
+    }
+    for old in sorted(_references)[:-_KEEP]:
+        del _references[old]
+
+
+def _reference_values(scene, arm):
+    ref = _references.get(scene.tweenkis_offset_serial)
+    if ref and ref["rig"] == arm.name and ref["frame"] == scene.frame_current:
+        return ref["values"]
+    return {}
+
+
+def _as_quat(prop, value):
+    return axis_angle_to_quat(value) if prop == 'rotation_axis_angle' else Quaternion(value).normalized()
+
+
+def _ripple_rotation(prop, comps, before, live, frame, reach):
+    """Quaternion channels: turn each key by the same local rotation, weighted."""
+    change = _as_quat(prop, before).inverted() @ _as_quat(prop, live)
+    times = core.key_frames(comps.values())
+    edits = []
+    for f in times[np.abs(times - frame) < reach]:
+        if abs(f - frame) < core.KEY_EPS:
+            continue
+        value = [comps[i].evaluate(f) if i in comps else live[i] for i in range(4)]
+        q = _as_quat(prop, value) @ unclamped_slerp(
+            Quaternion(), change, cosine_falloff(abs(f - frame) / reach)
+        )
+        edits.append((f, q if prop == 'rotation_quaternion' else quat_to_axis_angle(q)))
+    for f, value in edits:  # write only after every key was read
+        for i, fc in comps.items():
+            k = core.key_index_at(fc, f, core.KEY_EPS)
+            if k is not None:
+                core.shift_keys(fc, [k], value[i] - core.read_keys(fc)[k, 1], axis=1)
+
+
+def _ripple_values(comps, before, live, frame, reach):
+    """Location, scale and Euler channels: add the weighted difference per axis."""
+    for i, fc in comps.items():
+        times = core.read_keys(fc)[:, 0]
+        dist = np.abs(times - frame)
+        idx = np.flatnonzero((dist < reach) & (dist > core.KEY_EPS))
+        if len(idx) and live[i] != before[i]:
+            weights = np.array([cosine_falloff(d / reach) for d in dist[idx]])
+            core.shift_keys(fc, idx, (live[i] - before[i]) * weights, axis=1)
+
+
+def apply_offset(context):
+    """Ripple the pose change. Returns the number of channels that changed."""
+    scene, arm = context.scene, context.active_object
+    frame = core.action_frame(arm, scene.frame_current)
+    reach = scene.tweenkis_offset_range
+    reference = _reference_values(scene, arm)
+
+    changed = []
+    for bone, curves in core.bone_curves(arm, core.selected_bone_names(context)).items():
+        pbone = arm.pose.bones.get(bone)
+        if pbone is None:
+            continue
+        for prop, comps in core.transform_channels(pbone, curves):
+            live = tuple(getattr(pbone, prop))
+            before = list(live)
+            for i, fc in comps.items():
+                before[i] = reference.get((bone, prop, i), fc.evaluate(frame))
+            if max(abs(a - b) for a, b in zip(live, before)) > 1e-5:
+                changed.append((prop, comps, before, live))
+    if not changed:
+        return 0
+
+    with core.edit_curves(context, arm, [fc for _, comps, _, _ in changed for fc in comps.values()]):
+        for prop, comps, before, live in changed:
+            if prop in {'rotation_quaternion', 'rotation_axis_angle'}:
+                _ripple_rotation(prop, comps, before, live, frame, reach)
+            else:
+                _ripple_values(comps, before, live, frame, reach)
+            for i, fc in comps.items():
+                fc.keyframe_points.insert(frame, live[i])
+    scene.tweenkis_offset_serial += 1
+    capture_reference(context)
+    return len(changed)
 
 
 class TWEENKIS_OT_SmartOffset(bpy.types.Operator):
-    """Smart offset - propagate pose changes to surrounding frames with falloff"""
-    
+    """Spread the pose change you just made to the keys around the current frame, with a smooth falloff"""
+
     bl_idname = "tweenkis.smart_offset"
     bl_label = "Smart Offset"
-    bl_description = "Apply pose changes to surrounding frames with smooth falloff"
     bl_options = {'REGISTER', 'UNDO'}
-    
-    # Store original pose when entering smart offset mode
-    _stored_poses = {}
-    _stored_frame = None
-    _is_active = False
-    
+
     @classmethod
     def poll(cls, context):
-        return (context.mode == 'POSE' and 
-                context.active_object and 
-                context.active_object.type == 'ARMATURE' and
-                context.selected_pose_bones)
-    
+        return core.bones_poll(context) and context.scene.tweenkis_smart_offset_active
+
     def execute(self, context):
         try:
-            scene = context.scene
-            armature_obj = context.active_object
-            selected_bones = [bone.name for bone in context.selected_pose_bones]
-            current_frame = scene.frame_current
-            
-            if not scene.tweenkis_smart_offset_active:
-                self.report({'WARNING'}, "Tweenkis: Smart Offset mode is not active")
+            n = apply_offset(context)
+            if not n:
+                self.report({'INFO'}, "Tweenkis: Pose the selected bones on this frame first, then Apply")
                 return {'CANCELLED'}
-            
-            # Check if we have stored pose data
-            if not hasattr(self.__class__, '_stored_poses') or not self.__class__._stored_poses:
-                # Store current pose as original
-                self._store_original_pose(armature_obj, selected_bones, current_frame)
-                self.report({'INFO'}, "Tweenkis: Original pose stored. Modify pose and run again.")
-                return {'FINISHED'}
-            
-            # Calculate delta from stored pose
-            current_pose = self._get_current_pose(armature_obj, selected_bones)
-            delta = self._calculate_delta(current_pose, self.__class__._stored_poses)
-            
-            if not delta:
-                self.report({'WARNING'}, "Tweenkis: No pose changes detected")
-                return {'CANCELLED'}
-            
-            # Apply delta to surrounding frames
-            frame_range = scene.tweenkis_offset_range
-            self._apply_offset_to_frames(armature_obj, selected_bones, current_frame, delta, frame_range)
-            
-            # Update stored pose to new pose
-            self.__class__._stored_poses = current_pose
-            
-            self.report({'INFO'}, f"Tweenkis: Applied smart offset to ±{frame_range} frames")
+            self.report(
+                {'INFO'},
+                f"Tweenkis: Offset {n} channels within ±{context.scene.tweenkis_offset_range} frames",
+            )
             return {'FINISHED'}
-            
         except Exception as e:
             self.report({'ERROR'}, f"Tweenkis: {e}")
             return {'CANCELLED'}
-    
-    @staticmethod
-    def _bone_rotation_as_quat(pbone):
-        """Normalize any rotation mode to a Quaternion (Euler has no reliable `-`)."""
-        if pbone.rotation_mode == 'QUATERNION':
-            return pbone.rotation_quaternion.copy()
-        if pbone.rotation_mode == 'AXIS_ANGLE':
-            angle, axis = pbone.rotation_axis_angle[0], Vector(pbone.rotation_axis_angle[1:4])
-            return Quaternion(axis, angle)
-        return pbone.rotation_euler.to_quaternion()
-
-    def _store_original_pose(self, armature_obj, bone_names, frame):
-        """Store the original pose for delta calculation"""
-        try:
-            pose_data = {}
-            for bone_name in bone_names:
-                if bone_name in armature_obj.pose.bones:
-                    pbone = armature_obj.pose.bones[bone_name]
-                    pose_data[bone_name] = {
-                        'location': pbone.location.copy(),
-                        # Always Quaternion — mathutils.Euler does not support subtraction
-                        'rotation': self._bone_rotation_as_quat(pbone),
-                        'scale': pbone.scale.copy(),
-                        'rotation_mode': pbone.rotation_mode
-                    }
-            
-            self.__class__._stored_poses = pose_data
-            self.__class__._stored_frame = frame
-            self.__class__._is_active = True
-            
-        except Exception as e:
-            print(f"Tweenkis Error storing pose: {e}")
-    
-    def _get_current_pose(self, armature_obj, bone_names):
-        """Get current pose data"""
-        try:
-            pose_data = {}
-            for bone_name in bone_names:
-                if bone_name in armature_obj.pose.bones:
-                    pbone = armature_obj.pose.bones[bone_name]
-                    pose_data[bone_name] = {
-                        'location': pbone.location.copy(),
-                        'rotation': self._bone_rotation_as_quat(pbone),
-                        'scale': pbone.scale.copy(),
-                        'rotation_mode': pbone.rotation_mode
-                    }
-            return pose_data
-            
-        except Exception as e:
-            print(f"Tweenkis Error getting current pose: {e}")
-            return {}
-    
-    def _calculate_delta(self, current_pose, stored_pose):
-        """Calculate the difference between current and stored poses"""
-        delta = {}
-
-        for bone_name in current_pose:
-            if bone_name not in stored_pose:
-                continue
-            try:
-                current = current_pose[bone_name]
-                stored = stored_pose[bone_name]
-
-                delta_loc = current['location'] - stored['location']
-                delta_scale = current['scale'] - stored['scale']
-
-                # Relative rotation in quaternion space (works for all modes)
-                stored_inv = stored['rotation'].inverted()
-                delta_rot = current['rotation'] @ stored_inv
-
-                delta[bone_name] = {
-                    'location': delta_loc,
-                    'rotation': delta_rot,
-                    'scale': delta_scale,
-                    'rotation_mode': current['rotation_mode']
-                }
-            except Exception as e:
-                # Don't abort the whole batch if one bone's rotation math fails —
-                # location/scale deltas on other bones should still apply.
-                print(f"Tweenkis Error calculating delta for {bone_name}: {e}")
-
-        return delta
-    
-    def _apply_offset_to_frames(self, armature_obj, bone_names, center_frame, delta, frame_range):
-        """Apply offset with cosine falloff to surrounding frames"""
-        try:
-            original_frame = bpy.context.scene.frame_current
-            
-            # Apply to frames in both directions
-            for frame_offset in range(-frame_range, frame_range + 1):
-                target_frame = center_frame + frame_offset
-                
-                if target_frame <= 0:  # Skip invalid frames
-                    continue
-                
-                # Calculate falloff weight
-                distance_ratio = abs(frame_offset) / frame_range
-                weight = utils_math.cosine_falloff(distance_ratio)
-                
-                if weight <= 0.001:  # Skip frames with negligible influence
-                    continue
-                
-                # Set frame and get current pose
-                set_frame_safe(bpy.context.scene, target_frame)
-                
-                # Apply weighted delta to each bone
-                for bone_name in bone_names:
-                    if bone_name in armature_obj.pose.bones and bone_name in delta:
-                        pbone = armature_obj.pose.bones[bone_name]
-                        bone_delta = delta[bone_name]
-                        
-                        # Apply weighted location delta
-                        pbone.location += bone_delta['location'] * weight
-                        
-                        # Apply weighted scale delta
-                        pbone.scale += bone_delta['scale'] * weight
-                        
-                        # Apply weighted rotation delta in quaternion space, then
-                        # write back in the bone's native rotation mode.
-                        identity = Quaternion()
-                        weighted_delta_rot = utils_math.unclamped_slerp(
-                            identity, bone_delta['rotation'], weight
-                        )
-                        mode = bone_delta['rotation_mode']
-                        if mode == 'QUATERNION':
-                            pbone.rotation_quaternion = pbone.rotation_quaternion @ weighted_delta_rot
-                        elif mode == 'AXIS_ANGLE':
-                            q = self._bone_rotation_as_quat(pbone) @ weighted_delta_rot
-                            axis, angle = q.to_axis_angle()
-                            pbone.rotation_axis_angle = (angle, axis.x, axis.y, axis.z)
-                        else:
-                            q = pbone.rotation_euler.to_quaternion() @ weighted_delta_rot
-                            pbone.rotation_euler = q.to_euler(mode)
-                
-                # Key directly on pose bones (menu op needs a VIEW_3D UI context
-                # and fails under scripts/MCP). Always key the center frame so the
-                # user's live edit sticks; for neighbors, only key frames that
-                # already had keys.
-                if frame_offset == 0 or self._frame_has_keyframes(armature_obj, bone_names, target_frame):
-                    smart_key_insert(armature_obj, bone_names)
-            
-            # Restore original frame
-            set_frame_safe(bpy.context.scene, original_frame)
-            
-        except Exception as e:
-            print(f"Tweenkis Error applying offset: {e}")
-    
-    def _frame_has_keyframes(self, armature_obj, bone_names, frame):
-        """Check if the frame has keyframes for any of the specified bones"""
-        try:
-            if not armature_obj.animation_data or not armature_obj.animation_data.action:
-                return False
-                
-            action  = armature_obj.animation_data.action
-            fcurves = get_action_fcurves(action, armature_obj.animation_data)
-
-            for fcurve in fcurves:
-                for bone_name in bone_names:
-                    if f'pose.bones["{bone_name}"]' in fcurve.data_path:
-                        for keyframe in fcurve.keyframe_points:
-                            if abs(keyframe.co[0] - frame) < 0.1:  # Close enough to frame
-                                return True
-            
-            return False
-            
-        except Exception as e:
-            print(f"Tweenkis Error checking keyframes: {e}")
-            return False
-    
-    @classmethod
-    def clear_stored_pose(cls):
-        """Clear stored pose data"""
-        cls._stored_poses = {}
-        cls._stored_frame = None
-        cls._is_active = False
 
 
-# Property update function to clear stored pose when smart offset is disabled
-def smart_offset_update(self, context):
-    """Update function for smart offset property"""
-    if not self.tweenkis_smart_offset_active:
-        TWEENKIS_OT_SmartOffset.clear_stored_pose()
+def _active_update(self, context):
+    _references.clear()
+    if self.tweenkis_smart_offset_active:
+        capture_reference(context)
+
+
+@bpy.app.handlers.persistent
+def _on_frame_settled(scene, *_args):
+    """The playhead arrived on a frame: that's the new reference."""
+    context = bpy.context
+    if scene == context.scene and scene.tweenkis_smart_offset_active and not core.is_playing(context):
+        capture_reference(context)
+
+
+@bpy.app.handlers.persistent
+def _on_load(*_args):
+    _references.clear()
+
+
+_HANDLERS = (
+    (bpy.app.handlers.frame_change_post, _on_frame_settled),
+    (bpy.app.handlers.animation_playback_post, _on_frame_settled),
+    (bpy.app.handlers.load_post, _on_load),
+)
 
 
 def register():
-    """Register smart offset operator.
-
-    The scene property tweenkis_smart_offset_active is registered here (with the
-    update callback). __init__.py must NOT re-register it — the version defined
-    here (with update=smart_offset_update) takes precedence.
-    """
-    try:
-        bpy.utils.register_class(TWEENKIS_OT_SmartOffset)
-
-        # Register the property with its update callback right here so the
-        # callback is always wired correctly, regardless of import order.
-        bpy.types.Scene.tweenkis_smart_offset_active = bpy.props.BoolProperty(
-            name="Smart Offset Mode",
-            description="Enable smart offset mode for pose propagation",
-            default=False,
-            update=smart_offset_update,
-        )
-
-    except Exception as e:
-        print(f"Tweenkis Smart Offset Registration Error: {e}")
+    bpy.utils.register_class(TWEENKIS_OT_SmartOffset)
+    S = bpy.types.Scene
+    S.tweenkis_smart_offset_active = bpy.props.BoolProperty(
+        name="Smart Offset",
+        default=False,
+        update=_active_update,
+        description="Track pose changes on the current frame so they can be spread to the keys around it",
+    )
+    S.tweenkis_offset_range = bpy.props.IntProperty(
+        name="Offset Range",
+        default=10,
+        min=1,
+        max=50,
+        description="How many frames before and after the current one the change fades out over",
+    )
+    S.tweenkis_offset_serial = bpy.props.IntProperty(options={'HIDDEN'})
+    for handlers, fn in _HANDLERS:
+        handlers.append(fn)
 
 
 def unregister():
-    """Unregister smart offset operator"""
-    try:
-        # Clear any stored data
-        TWEENKIS_OT_SmartOffset.clear_stored_pose()
-        bpy.utils.unregister_class(TWEENKIS_OT_SmartOffset)
-    except Exception as e:
-        print(f"Tweenkis Smart Offset Unregistration Error: {e}")
+    for handlers, fn in _HANDLERS:
+        if fn in handlers:
+            handlers.remove(fn)
+    for p in ("tweenkis_offset_serial", "tweenkis_offset_range", "tweenkis_smart_offset_active"):
+        delattr(bpy.types.Scene, p)
+    bpy.utils.unregister_class(TWEENKIS_OT_SmartOffset)
+    _references.clear()

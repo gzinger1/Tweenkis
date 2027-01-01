@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Build a Blender-installable Tweenkis.zip (folder Tweenkis/ at zip root)."""
+"""Build a Blender-installable Tweenkis.zip (folder Tweenkis/ at zip root).
+
+The same file installs as an extension (Blender 4.2+) and as a legacy add-on (4.0 / 4.1).
+"""
 
 from __future__ import annotations
 
@@ -10,17 +13,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ADDON_NAME = "Tweenkis"
 
-# Only ship what Blender needs to load the add-on (+ lightweight docs).
-INCLUDE_FILES = [
-    "__init__.py",
-    "ui.py",
-    "ops_tween.py",
-    "ops_smart_offset.py",
-    "ops_curve_tools.py",
-    "ops_smart_trail.py",
-    "ops_ghost.py",
-    "ops_playblast.py",
-    "utils_math.py",
+# Every top-level module ships, so a new file can't be forgotten.
+INCLUDE_FILES = sorted(p.name for p in ROOT.glob("*.py")) + [
+    "blender_manifest.toml",
     "LICENSE",
     "README.md",
     "FEATURE_GUIDE.md",

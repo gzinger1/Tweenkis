@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+
+id = "tweenkis"
+version = "1.7.0"
+name = "Tweenkis"
+tagline = "Tween, offset and editable motion trails for blocking"
+maintainer = "Tweenkis Development Team"
+type = "add-on"
+website = "https://github.com/gzinger1/Tweenkis"
+tags = ["Animation"]
+blender_version_min = "4.2.0"
+license = ["SPDX:MIT"]
+
+[permissions]
+files = "Save playblast videos next to your .blend file"

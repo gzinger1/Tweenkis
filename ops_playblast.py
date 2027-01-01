@@ -1,156 +1,152 @@
 """
-Tweenkis - Render Playblast Module
-Viewport playblast with optional burned-in metadata, using Blender's native
-render stamp system. No external dependencies (no FFmpeg CLI) — per DEV_SPECS.
+Tweenkis - Render Playblast
+Viewport playblast to MP4 with optional burned-in metadata, using Blender's own
+FFmpeg output and render stamp. No external dependencies.
 """
 
-import bpy
 import os
 
+import bpy
 
-# Render-state keys we save and restore around a playblast so the user's scene
-# settings are never left mutated.
-_SAVED_RENDER_ATTRS = (
-    'use_stamp', 'use_stamp_frame', 'use_stamp_time', 'use_stamp_date',
-    'use_stamp_filename', 'use_stamp_camera', 'use_stamp_scene',
-    'stamp_font_size', 'use_file_extension', 'filepath',
-)
-_SAVED_FFMPEG_ATTRS = ('format', 'codec', 'constant_rate_factor')
+_RENDER_SETTINGS = {
+    'use_file_extension': True,
+    'use_overwrite': True,
+    'use_stamp': True,
+    'use_stamp_frame': True,
+    'use_stamp_time': True,
+    'use_stamp_date': True,
+    'use_stamp_filename': True,
+    'use_stamp_camera': True,
+    'use_stamp_scene': True,
+    'stamp_font_size': 16,
+}
+_FFMPEG_SETTINGS = {
+    'format': 'MPEG4',
+    'codec': 'H264',
+    'constant_rate_factor': 'HIGH',
+    'audio_codec': 'AAC',  # keep the scene's sound, for lip sync and beats
+}
+
+
+def output_folder():
+    """Next to the .blend, or the Desktop (home if there is none) while unsaved."""
+    if bpy.data.filepath:
+        return os.path.dirname(bpy.data.filepath)
+    desktop = os.path.expanduser("~/Desktop")
+    return desktop if os.path.isdir(desktop) else os.path.expanduser("~")
+
+
+class _SavedSettings:
+    """Put the scene's render settings back exactly as they were."""
+
+    def __init__(self, render):
+        self.render, self.image = render, render.image_settings
+        # Order matters on restore: each setting decides which values are valid for the next.
+        image = [
+            a for a in ('media_type', 'file_format', 'color_mode', 'color_depth') if hasattr(self.image, a)
+        ]
+        self.saved = [
+            (owner, a, getattr(owner, a))
+            for owner, attrs in (
+                (render.ffmpeg, _FFMPEG_SETTINGS),
+                (self.image, image),
+                (
+                    render,
+                    [*_RENDER_SETTINGS, 'filepath', 'resolution_x', 'resolution_y', 'resolution_percentage'],
+                ),
+            )
+            for a in attrs
+        ]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        for owner, attr, value in self.saved:
+            try:
+                setattr(owner, attr, value)
+            except TypeError as e:
+                print(f"Tweenkis Playblast: could not restore {attr}: {e}")
+        return False
 
 
 class TWEENKIS_OT_RenderPlayblast(bpy.types.Operator):
-    """Render viewport playblast with optional frame/filename overlay"""
+    """Render what this viewport shows to an MP4 next to your .blend file"""
 
     bl_idname = "tweenkis.render_playblast"
     bl_label = "Render Playblast"
-    bl_description = "Render viewport animation with optional native metadata overlay"
     bl_options = {'REGISTER'}
 
+    @classmethod
+    def poll(cls, context):
+        return context.area is not None and context.area.type == 'VIEW_3D'
+
     def execute(self, context):
-        scene = context.scene
-        render = scene.render
-
-        # ── Save state (restored in finally) ─────────────────────────────────
-        image_settings = render.image_settings
-        saved = {a: getattr(render, a) for a in _SAVED_RENDER_ATTRS}
-        saved_format = image_settings.file_format
-        # media_type was added in Blender 4.4 — FFMPEG output is only selectable
-        # once media_type == 'VIDEO'. Guard so we stay compatible with 4.0–4.3.
-        has_media_type = hasattr(image_settings, 'media_type')
-        saved_media_type = image_settings.media_type if has_media_type else None
-        saved_ffmpeg = {a: getattr(render.ffmpeg, a) for a in _SAVED_FFMPEG_ATTRS}
-
+        scene, render = context.scene, context.scene.render
+        name = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
         try:
-            # ── Resolve output path ──────────────────────────────────────────
-            blend_filepath = bpy.data.filepath
-            if not blend_filepath:
-                output_dir = os.path.expanduser("~/Desktop")
-                base_name = "tweenkis_playblast"
-            else:
-                output_dir = os.path.dirname(blend_filepath)
-                base_name = os.path.splitext(os.path.basename(blend_filepath))[0] + "_playblast"
+            with _SavedSettings(render):
+                if hasattr(render.image_settings, 'media_type'):  # Blender 5.0+
+                    render.image_settings.media_type = 'VIDEO'
+                render.image_settings.file_format = 'FFMPEG'
+                for attr, value in _FFMPEG_SETTINGS.items():
+                    setattr(render.ffmpeg, attr, value)
+                for attr, value in _RENDER_SETTINGS.items():
+                    setattr(render, attr, value)
+                render.use_stamp = scene.tweenkis_playblast_show_overlay
+                render.filepath = os.path.join(
+                    output_folder(), f"{name}_playblast" if name else "tweenkis_playblast"
+                )
+                # H.264 only takes even sizes; round down after applying the percentage.
+                scale = render.resolution_percentage / 100
+                render.resolution_x = max(2, int(render.resolution_x * scale) // 2 * 2)
+                render.resolution_y = max(2, int(render.resolution_y * scale) // 2 * 2)
+                render.resolution_percentage = 100
 
-            output_path = os.path.join(output_dir, base_name)
-
-            # ── Configure FFMPEG / H.264 MP4 output ──────────────────────────
-            # On Blender 4.4+ FFMPEG is only valid after switching to video media.
-            if has_media_type:
-                image_settings.media_type = 'VIDEO'
-            image_settings.file_format = 'FFMPEG'
-            render.ffmpeg.format = 'MPEG4'
-            render.ffmpeg.codec = 'H264'
-            render.ffmpeg.constant_rate_factor = 'HIGH'
-            render.filepath = output_path
-            render.use_file_extension = True
-
-            # ── Native burned-in overlay (Blender's stamp system) ────────────
-            if scene.tweenkis_playblast_show_overlay:
-                render.use_stamp = True
-                render.use_stamp_frame = True
-                render.use_stamp_time = True
-                render.use_stamp_date = True
-                render.use_stamp_filename = True
-                render.use_stamp_camera = True
-                render.use_stamp_scene = True
-                render.stamp_font_size = 16
-
-            # ── Render the viewport animation ─────────────────────────────────
-            bpy.ops.render.opengl(animation=True, view_context=True)
-
-            # Blender appends the frame range to movie filenames (e.g.
-            # name0001-0012.mp4), so report the real path via frame_path()
-            # rather than the bare base path. Must be read before the finally
-            # block restores the render settings frame_path() depends on.
-            actual_path = render.frame_path(frame=scene.frame_start)
-            self.report({'INFO'}, f"Tweenkis: Playblast rendered to {actual_path}")
+                bpy.ops.render.opengl(animation=True, view_context=True)
+                # Movie files get the frame range appended to their name.
+                path = render.frame_path(frame=scene.frame_start, preview=scene.use_preview_range)
+            self.report({'INFO'}, f"Tweenkis: Playblast saved to {path}")
             return {'FINISHED'}
-
         except Exception as e:
             self.report({'ERROR'}, f"Tweenkis Playblast: {e}")
             return {'CANCELLED'}
 
-        finally:
-            # ── Restore original render settings ─────────────────────────────
-            # Restore media_type before file_format (file_format validity depends
-            # on it), then the rest.
-            if has_media_type:
-                image_settings.media_type = saved_media_type
-            image_settings.file_format = saved_format
-            for a, v in saved.items():
-                setattr(render, a, v)
-            for a, v in saved_ffmpeg.items():
-                setattr(render.ffmpeg, a, v)
-
 
 class TWEENKIS_OT_OpenPlayblastLocation(bpy.types.Operator):
-    """Open the folder containing rendered playblasts"""
+    """Open the folder where playblasts are saved"""
 
     bl_idname = "tweenkis.open_playblast_location"
     bl_label = "Open Playblast Folder"
-    bl_description = "Open the folder where playblasts are saved"
     bl_options = {'REGISTER'}
 
-    def execute(self, context):
+    @classmethod
+    def poll(cls, _context):
+        return os.path.isdir(output_folder())
+
+    def execute(self, _context):
         try:
-            blend_filepath = bpy.data.filepath
-            output_dir = (os.path.dirname(blend_filepath)
-                          if blend_filepath else os.path.expanduser("~/Desktop"))
-
-            # bpy.ops.wm.path_open is the native, cross-platform, sandbox-safe
-            # way to reveal a folder — no subprocess / platform branching needed.
-            bpy.ops.wm.path_open(filepath=output_dir)
-
-            self.report({'INFO'}, f"Tweenkis: Opened {output_dir}")
+            bpy.ops.wm.path_open(filepath=output_folder())
             return {'FINISHED'}
-
         except Exception as e:
             self.report({'ERROR'}, f"Tweenkis: Could not open folder - {e}")
             return {'CANCELLED'}
 
 
+_classes = (TWEENKIS_OT_RenderPlayblast, TWEENKIS_OT_OpenPlayblastLocation)
+
+
 def register():
-    """Register playblast operators and properties"""
-    try:
-        bpy.utils.register_class(TWEENKIS_OT_RenderPlayblast)
-        bpy.utils.register_class(TWEENKIS_OT_OpenPlayblastLocation)
-
-        bpy.types.Scene.tweenkis_playblast_show_overlay = bpy.props.BoolProperty(
-            name="Show Frame/Filename Overlay",
-            description="Burn frame number, time and filename into the playblast using Blender's native render stamp",
-            default=True
-        )
-
-    except Exception as e:
-        print(f"Tweenkis Playblast Registration Error: {e}")
+    for c in _classes:
+        bpy.utils.register_class(c)
+    bpy.types.Scene.tweenkis_playblast_show_overlay = bpy.props.BoolProperty(
+        name="Show Overlay",
+        default=True,
+        description="Burn frame number, time and file name into the playblast",
+    )
 
 
 def unregister():
-    """Unregister playblast operators and properties"""
-    try:
-        bpy.utils.unregister_class(TWEENKIS_OT_OpenPlayblastLocation)
-        bpy.utils.unregister_class(TWEENKIS_OT_RenderPlayblast)
-
-        del bpy.types.Scene.tweenkis_playblast_show_overlay
-
-    except Exception as e:
-        print(f"Tweenkis Playblast Unregistration Error: {e}")
+    del bpy.types.Scene.tweenkis_playblast_show_overlay
+    for c in reversed(_classes):
+        bpy.utils.unregister_class(c)

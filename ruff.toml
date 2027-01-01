@@ -1,0 +1,14 @@
+line-length = 110
+target-version = "py310"  # Blender 4.0
+
+[lint]
+select = ["E", "F", "W", "B", "I", "UP", "C4", "RET", "PIE"]
+ignore = ["B905", "E501"]
+
+[lint.per-file-ignores]
+# These files must run code before their imports: bl_info, and the tests' sys.path setup.
+"__init__.py" = ["E402"]
+"tests/*.py" = ["E402"]
+
+[format]
+quote-style = "preserve"  # Blender convention: single quotes for enum identifiers
