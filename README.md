@@ -87,4 +87,4 @@ Bug reports and pull requests are welcome.
 
 Tweenkis is released under the [MIT License](LICENSE).
 
-Tweenkis is an independent project, not affiliated with Blender, Autodesk, TweenMachine or animBot.
+Tweenkis is an independent project, not affiliated with Blender or Autodesk.
