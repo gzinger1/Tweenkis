@@ -1,4 +1,9 @@
-# Tweenkis
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="Tweenkis" width="420">
+  </picture>
+</h1>
 
 Tweenkis is a free Blender add-on for character animators. It brings the tools you reach for while blocking and refining a shot, such as breakdowns, offsets, motion trails, onion skin and playblasts, into a single sidebar tab.
 
@@ -87,4 +92,4 @@ Bug reports and pull requests are welcome.
 
 Tweenkis is released under the [MIT License](LICENSE).
 
-Tweenkis is an independent project, not affiliated with Blender or Autodesk.
+Tweenkis is an independent project, not affiliated with Blender.
