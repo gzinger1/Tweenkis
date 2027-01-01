@@ -19,3 +19,8 @@ Thumbs.db
 
 # Packaged add-on builds
 dist/
+
+# Private working notes and local tool settings
+notes/
+.claude/
+.ruff_cache/

@@ -1,105 +1,90 @@
 # Tweenkis
-**The Swiss Army Knife for Animators**
 
-![Blender](https://img.shields.io/badge/Blender-4.0%2B%20%7C%205.0%2B-blue.svg)
-![Version](https://img.shields.io/badge/Version-1.5.0--alpha-brightgreen.svg)
-![License](https://img.shields.io/badge/License-MIT-green.svg)
-![Status](https://img.shields.io/badge/Status-Alpha-orange.svg)
+Tweenkis is a free Blender add-on for character animators. It brings the tools you reach for while blocking and refining a shot, such as breakdowns, offsets, motion trails, onion skin and playblasts, into a single sidebar tab.
 
-Professional animation tools for Blender, built for animators coming from Maya (TweenMachine, AnimBot). Everything lives in one N-Panel tab so you never have to leave the viewport.
+If you have used TweenMachine or animBot in Maya, you will feel at home.
 
-**Status: Alpha** — core blocking tools are live-tested on Blender 5.0 / 5.1. Expect rough edges in secondary tools; please report issues on GitHub.
+![Blender with the Tweenkis panel open, showing a motion trail and onion skin ghosts](docs/tweenkis.png)
 
----
+## Features
 
-## Features at a Glance
+- **Tween:** create a breakdown between two keys with one click or a slider, including anticipation (below 0%) and overshoot (above 100%).
+- **Smart Offset:** change a pose and blend that change smoothly into the surrounding keys.
+- **Curve Sliders:** blend, ease, scale, smooth or time-offset keys from the viewport. Work on the current frame or on keys selected in the Graph Editor.
+- **Smart Trail:** see a bone's arc and spacing, with keyframes marked and dots colored by speed.
+- **Edit Trail:** drag keys directly on the trail, add new ones, or slide them along the path to change the timing.
+- **Onion Skin:** show transparent copies of your character before and after the current frame.
+- **Pose tools:** copy, paste and mirror poses, select opposite controls, or ease a pose back toward its default.
+- **Timing tools:** nudge keys, add or remove frames, and line up key timing across controls.
+- **Playblast:** export a viewport video, with an optional frame, time and file name overlay.
 
-| Feature | What it does |
-|---|---|
-| **Instant Tween** | Snap the current pose to any % between surrounding keyframes — including overshoot and anticipation |
-| **Tween Slider** | Drag to scrub between keyframes live — commits a key as you settle on a blend |
-| **Smart Offset** | Ripple a pose change forward or backward in time with a smooth falloff |
-| **Smart Trail** | Draw a motion path (line + dots) for any bone; live Dot Size |
-| **Onion Skin (Ghosts)** | Semi-transparent deformed-mesh copies at surrounding frames (Before/After colors) |
-| **Render Playblast** | Export a viewport preview video with optional native stamp overlay |
-| **More tools** | Smooth, Blend, Push/Pull, Noise/Wave, Ease, Scale, Time Offset (collapsed by default) |
-
----
+The [Feature Guide](FEATURE_GUIDE.md) explains each tool in detail.
 
 ## Installation
 
-### Recommended (clean add-on ZIP)
+Tweenkis needs Blender 4.0 or later. It has been tested on 4.0, 4.2 LTS, 4.5 LTS, 5.0 and 5.2 LTS.
 
-1. Download **`Tweenkis.zip`** from the [latest GitHub Release](https://github.com/gzinger1/Tweenkis/releases)  
-   — or build one locally: `python3 scripts/build_addon_zip.py`
-2. In Blender: **Edit → Preferences → Add-ons → Install…** (Blender 4.2+: **Get Extensions → Install from Disk…** also works for legacy zips in many builds)
-3. Select `Tweenkis.zip` and install
-4. Enable **Tweenkis** in the add-ons list
-5. In the 3D Viewport press **N**, open the **Tweenkis** tab (Pose Mode + armature selected)
+1. Download `Tweenkis.zip` from the [latest release](https://github.com/gzinger1/Tweenkis/releases/latest). Don't unzip it.
+2. Install it in Blender:
+   - **4.2 and later:** drag the ZIP into the Blender window.
+   - **4.0 and 4.1:** open **Edit > Preferences > Add-ons**, click **Install**, choose the ZIP, then enable Tweenkis.
+3. Select an armature, switch to Pose Mode, press **N** in the 3D Viewport and open the **Tweenkis** tab.
 
-### From GitHub “Download ZIP” (source archive)
+Please use the release file rather than GitHub's **Code > Download ZIP**, which is not packaged for Blender.
 
-GitHub’s source ZIP is named like `Tweenkis-main.zip`. Blender can install it, but the folder name may stay `Tweenkis-main`. Prefer the release / built `Tweenkis.zip` above when sharing with others.
+## Quick start
 
-*Requires Blender 4.0 or later. Includes compatibility paths for the Blender 5.x layered-action system.*
+1. In Pose Mode, select one or more bones that already have keyframes.
+2. Move the playhead between two keys.
+3. Click **50** to create a halfway breakdown, or drag the **Tween** slider to find the pose you want. Tweenkis adds the key for you.
+4. Click **Smart Trail** to check the arc, then **Edit Trail** to adjust it in the viewport.
 
----
+Every action can be undone with Blender's normal undo.
 
-## Quick Start
+## Good to know
 
-1. Select your character’s rig and enter **Pose Mode**
-2. Select the bones you want to affect
-3. Position the playhead between two keyframes
-4. Hit one of the instant tween buttons (**25**, **50**, **75**, **120**…) to snap to that blend
-5. Or drag the **Tween** slider to scrub a blend (it keys as you go)
-
----
-
-## Full Feature Guide
-
-See **[FEATURE_GUIDE.md](FEATURE_GUIDE.md)** for detailed instructions and workflow tips for every feature.
-
----
-
-## Known Limitations (Alpha)
-
-Please read these before filing bugs — they are intentional or known gaps for this release:
-
-| Area | Limitation |
-|---|---|
-| **Onion Skin** | Mesh ghosts only (no Bones mode). **Update Ghosts** is manual — there is no auto-refresh on frame change (full rebuilds are too slow on production rigs). |
-| **Onion Skin / Solid** | Opacity & colors target **Solid** viewport display. Very dense character meshes (many parts) can look busy; a body-only filter is not in yet. |
-| **Curve tools** | Smooth / Noise / Wave / Ease / Scale / Time Offset mainly edit keys on the **current frame**, not a multi-frame Graph Editor selection. |
-| **Noise / Wave** | **Wave** can destabilize IK or heavily constrained controls — undo if needed. Prefer FK channels for experiments. |
-| **Smart Trail** | Snapshot-style path; re-toggle or adjust settings after big pose changes if the trail looks stale. |
-| **Playblast** | Needs a writable output path and Blender’s FFmpeg video support enabled in Preferences (standard for MP4 playblasts). |
-| **Extensions store** | Not yet packaged with `blender_manifest.toml` for the official Extensions platform — install via ZIP for now. |
-
----
-
-## Requirements
-
-- Blender 4.0+ (including 5.0 / 5.1)
-- Any rigged character — FK, IK, or mixed rigs all work
-- Bones must be keyframed on surrounding frames for tween tools to work
-
----
+- Tools work on the selected bones of the active armature.
+- Edit Trail needs location keys, so it suits IK controls, root bones and props. Bones animated only with rotation can't be edited on the trail yet.
+- Onion skin doesn't follow the playhead. Press the refresh button after changing frames.
+- On heavy rigs, turn off **Auto Refresh** in the Smart Trail panel if editing feels slow.
+- Blender can't be used while a playblast is rendering.
 
 ## Troubleshooting
 
-**Panel not visible?** → You must be in Pose Mode with an armature selected  
-**Buttons grayed out?** → Select at least one bone  
-**Tween does nothing?** → Make sure there are keyframes on frames before and after the current frame  
-**Smart Offset not working?** → Toggle the Smart Offset checkbox on, then click Apply  
-**Ghosts look fully opaque in Solid?** → Recreate ghosts after changing Opacity; check viewport Color isn’t locked to Vertex attributes  
-**Playblast not rendering?** → Check that your output folder exists and is writable  
+| Problem | What to check |
+|---|---|
+| The Tweenkis tab is missing | Select an armature and switch to Pose Mode. |
+| Buttons are grayed out | Select at least one bone. |
+| Tween does nothing | The selected bones need a key on both sides of the current frame. |
+| A curve slider jumps back to 0 | In *Current Frame* mode, there must be a key on the current frame. In *Selected Keys* mode, select keys in the Graph Editor first. |
+| Ghosts look solid | In the viewport shading menu, set **Color** to Object or Material. |
 
----
+If something else goes wrong, please [open an issue](https://github.com/gzinger1/Tweenkis/issues) with your Blender version and the steps to reproduce it.
+
+## Development
+
+Build the installable ZIP, which is written to `dist/Tweenkis.zip`:
+
+```sh
+python3 scripts/build_addon_zip.py
+```
+
+The tests run inside Blender. Keep the repository folder named `Tweenkis`, because the tests import it by that name:
+
+```sh
+blender --background --factory-startup --python tests/verify_headless.py
+blender --background --factory-startup --python tests/verify_features.py
+blender --background --factory-startup --python tests/verify_regressions.py
+```
+
+`tests/verify_interactive.py` covers mouse-driven tools in a real Blender window. The command is at the top of the file.
+
+Code is linted and formatted with [Ruff](https://docs.astral.sh/ruff/): `ruff check .` and `ruff format .`
+
+Bug reports and pull requests are welcome.
 
 ## License
 
-MIT — use freely, modify, distribute. See `LICENSE` for details.
+Tweenkis is released under the [MIT License](LICENSE).
 
-## Credits
-
-Inspired by Maya’s TweenMachine and AnimBot. Built for the Blender animation community.
+Tweenkis is an independent project, not affiliated with Blender, Autodesk, TweenMachine or animBot.
