@@ -199,6 +199,12 @@ def _set_cloud(cloud, points, dot_size):
     me.update()
     for dot in cloud.children:
         dot.scale = (dot_size * dot["tweenkis_dot_mult"],) * 3
+        # Blender also draws the template itself, at the world origin. Hiding it
+        # like this (unlike hide_viewport) keeps its instances visible.
+        try:
+            dot.hide_set(True)
+        except RuntimeError:
+            pass  # the helper collection is excluded from this view layer
 
 
 def find_trail(armature_obj, bone_name):

@@ -570,6 +570,30 @@ def trail_with_very_long_names():
 
 
 @case
+def trail_draws_only_its_own_dots():
+    arm = rig()
+    key(arm, "a", "location", {1: (3, 0, 0), 20: (5, 2, 0)})
+    sc.frame_set(10)
+    select(arm, "a")
+    bpy.ops.tweenkis.smart_trail()
+
+    def drawn():
+        dots = {d.name for line, _, _ in trail.iter_trails() for c in line.children for d in c.children}
+        deps = bpy.context.evaluated_depsgraph_get()
+        found = [i.is_instance for i in deps.object_instances if i.object.name in dots]
+        return found.count(True), found.count(False)
+
+    frames = len(trail.trail_frames(sc, 10, sc.tweenkis_trail_range))
+    check("the dots' template spheres aren't drawn at the world origin", drawn() == (frames, 0), drawn())
+    # A trail saved by an older version still has visible templates
+    for line, _, _ in trail.iter_trails():
+        for dot in line.children_recursive:
+            dot.hide_set(False)
+    bpy.ops.tweenkis.refresh_trails()
+    check("…and refreshing an older trail hides them", drawn() == (frames, 0), drawn())
+
+
+@case
 def trail_survives_armature_rename():
     arm = rig()
     key(arm, "a", "location", {1: (0, 0, 0), 20: (4, 0, 0)})
